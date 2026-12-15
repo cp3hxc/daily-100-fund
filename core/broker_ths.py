@@ -12,13 +12,16 @@ class BrokerError(RuntimeError):
 
 
 def _run_cli(args: List[str], timeout: int = 30) -> Dict[str, Any]:
-    proc = subprocess.run(
-        ["aijijin"] + args,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=timeout,
-    )
+    try:
+        proc = subprocess.run(
+            ["aijijin"] + args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+    except FileNotFoundError as exc:
+        raise BrokerError("aijijin 未安装或不在 PATH 中") from exc
     stdout = (proc.stdout or "").strip()
     if not stdout:
         raise BrokerError(f"aijijin {' '.join(args)} 无输出 (exit={proc.returncode}): {proc.stderr.strip()}")
@@ -35,7 +38,10 @@ def _run_cli(args: List[str], timeout: int = 30) -> Dict[str, Any]:
 
 
 def cli_version() -> str:
-    proc = subprocess.run(["aijijin", "--version"], capture_output=True, text=True, timeout=15)
+    try:
+        proc = subprocess.run(["aijijin", "--version"], capture_output=True, text=True, timeout=15)
+    except FileNotFoundError as exc:
+        raise BrokerError("aijijin 未安装或不在 PATH 中") from exc
     if proc.returncode != 0:
         raise BrokerError("aijijin 未安装或不在 PATH 中")
     return (proc.stdout or "").strip()
@@ -365,7 +371,13 @@ def submit_live_buys(
         fut_map = {executor.submit(preflight_buy_check, b["code"], float(b["amount"])): b["code"] for b in buys}
         for fut in as_completed(fut_map):
             code = fut_map[fut]
-            preflights[code] = fut.result()
+            try:
+                preflights[code] = fut.result()
+            except BrokerError as exc:
+                if dry_run:
+                    preflights[code] = {"skipped": True, "reason": str(exc)}
+                else:
+                    raise
 
     if dry_run:
         return [

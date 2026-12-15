@@ -17,7 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from core.benchmark import run_or_load_backtest
 from core.config import DATA_DIR, load_local, load_pool, load_strategy
 from core.dashboard_builder import _short_fund_name, build_and_write_outputs
-from core.data_provider import FuyaoClient, sync_incremental
+from core.data_provider import create_data_client, sync_incremental
 from core.store import Store
 from workflows.precheck_1355 import run_precheck
 from workflows.reconcile_0900 import run_reconcile
@@ -28,7 +28,7 @@ def cmd_init(force_backtest: bool = False) -> None:
     pool = load_pool()
     strategy_cfg = load_strategy()
     local = load_local()
-    client = FuyaoClient()
+    client = create_data_client()
     with Store(DATA_DIR / "fund230.db") as store:
         sync_stats = sync_incremental(client, pool, store)
         bt = run_or_load_backtest(store, pool, strategy_cfg, force=force_backtest)

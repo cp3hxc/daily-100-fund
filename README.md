@@ -95,47 +95,36 @@ flowchart LR
 
 ---
 
-## 10 秒上手：从零配置预览到实盘
+## 10 秒上手：零依赖、零 Key 直接跑真实数据
 
-项目拆成 **3 档体验**，不用一上来就配密钥或绑账户：
+不需要 `pip install`，也不需要一上来就注册 API Key 或绑定券商账号，按 **3 档渐进体验**随时开跑：
 
-### L0：零配置 10 秒看看板（无需 API Key / 无需券商账号）
+### L0：离线预览看板（3 秒）
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git
 cd daily-100-fund
-
-# 直接启动本地看板（无本地数据时自动加载内置脱敏 Demo 数据）
 python3 workflows/cli.py serve --demo
 ```
 
-浏览器打开 `http://127.0.0.1:8230` 即可体验完整 8 卡工作台；跑一遍 9 组核心单测也只要 0.04 秒：
+### L1：零 API Key 跑真实最新净值 + 3 年回测 + 今日模拟决策（5 秒）
+
+内置**免 Key 公开净值源**（自动拉取 8 只基金近 3~5 年真实净值并按 60 日均线偏离评估），不装任何依赖、不注册任何账号，直接跑完整链路：
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 workflows/cli.py init          # 拉取 8 只基金真实历史净值 + 跑近 3 年回测
+python3 workflows/cli.py run --dry-run # 生成今天的真实买/不买决策（纯演练不下单）
+python3 workflows/cli.py serve         # 打开 http://127.0.0.1:8230 看 8 卡看板
 ```
 
-### L1：接入行情跑每日模拟演练（默认不动真钱）
+> **进阶数据源（可选）**：配置 [同花顺金融数据 Fuyao API](https://fuyao.aicubes.cn/docs/quickstart/)（设置环境变量 `FUYAO_API_KEY` 或 `HITHINK_FINANCE_API_KEY`）后，系统会自动无缝升级为 **近 5 年 PE 估值分位 + 14:15 盘中指数快照 + 官方 A 股交易日历**。
 
-1. 配置数据源 Key（默认内置 [同花顺金融数据 Fuyao API](https://fuyao.aicubes.cn/docs/quickstart/)，设置环境变量 `FUYAO_API_KEY` 或 `HITHINK_FINANCE_API_KEY`）；
-2. 复制私有配置模板（默认 `live_enabled: false`）：
-   ```bash
-   cp config/local.example.json config/local.json
-   ```
-3. 初始化近 3 年增量缓存与基准回测，并跑一次演练：
-   ```bash
-   python3 workflows/cli.py init
-   python3 workflows/cli.py run --dry-run
-   python3 workflows/cli.py serve
-   ```
-4. 可选配置微信通知（支持微信测试号 / Server 酱 / PushPlus / 企业微信）与系统定时任务（见 [`ops/`](ops/) 下的 macOS `launchd` / Linux `cron` / Windows 任务计划模板）。
+### L2：显式解锁真实实盘（0 折申购费 + 独立分仓，可选）
 
-### L2：显式解锁实盘执行（可选）
-
-如果你希望像我一样在独立分仓里真实跑起来：
-1. 安装并授权 [Hithink-Tech-Org/ThsFund-Skill](https://github.com/Hithink-Tech-Org/ThsFund-Skill)（`aijijin --version` 需 `>= 0.3.0`）；
-2. 在同花顺 App 建好独立分仓（例如「两点半百元实盘」），并按引导确认快捷交易规则；
-3. 将 `config/local.json` 中的 `"live_enabled"` 改为 `true`，日常直接运行一键命令：
+如果你希望像我一样每天 14:15 在独立分仓里真金白银自动跑起来：
+1. 复制私有配置模板：`cp config/local.example.json config/local.json`；
+2. 安装并授权 [Hithink-Tech-Org/ThsFund-Skill](https://github.com/Hithink-Tech-Org/ThsFund-Skill)（`aijijin --version >= 0.3.0`，支持同花顺场外大部分基金 0 折申购费与 `<7 天 1.5%` 赎回费预警）；
+3. 在同花顺 App 建好独立分仓（例如「两点半百元实盘」），确认快捷交易规则后，将 `config/local.json` 的 `"live_enabled"` 改为 `true`，日常一键执行：
    ```bash
    python3 workflows/cli.py daily
    ```

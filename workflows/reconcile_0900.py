@@ -12,7 +12,7 @@ from core.broker_ths import (
 )
 from core.config import DATA_DIR, load_local, load_pool, load_strategy
 from core.dashboard_builder import build_and_write_outputs
-from core.data_provider import FuyaoClient, sync_incremental
+from core.data_provider import create_data_client, sync_incremental
 from core.store import Store
 
 
@@ -20,7 +20,7 @@ def run_reconcile(target_date: str = "") -> Dict[str, Any]:
     local = load_local()
     pool = load_pool()
     strategy_cfg = load_strategy()
-    client = FuyaoClient()
+    client = create_data_client()
 
     with Store(DATA_DIR / "fund230.db") as store:
         sync_stats = sync_incremental(client, pool, store)

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -53,6 +54,8 @@ def _date_to_ms(date_str: str) -> int:
 
 
 class FuyaoClient:
+    provider_name = "fuyao"
+
     def __init__(self, api_key: Optional[str] = None, timeout: int = 20):
         resolved, source = resolve_fuyao_key()
         self.api_key = (api_key or resolved).strip()
@@ -156,6 +159,80 @@ class FuyaoClient:
         return {it["thscode"]: it for it in (data.get("item") or []) if it.get("thscode")}
 
 
+class PublicFundClient:
+    """Zero-key fallback data provider using public Eastmoney OTC fund NAV endpoints.
+
+    Allows any user who clones the repo to run `init`, 3-year backtests, `run --dry-run`,
+    and the full 8-card dashboard immediately without registering any API key.
+    Equity tracks automatically evaluate via 60-day MA bias when PE-5Y is unavailable.
+    """
+
+    provider_name = "public_eastmoney"
+
+    def __init__(self, timeout: int = 20):
+        self.timeout = timeout
+        self.key_source = "public:no-key"
+
+    def is_trading_day(self, target_date: Optional[str] = None) -> bool:
+        d_str = target_date or date.today().strftime("%Y-%m-%d")
+        d = datetime.strptime(d_str, "%Y-%m-%d").date()
+        return d.weekday() < 5
+
+    def recent_trading_days(self, lookback_days: int = 15) -> List[str]:
+        end_d = date.today()
+        out = []
+        for delta in range(lookback_days, -1, -1):
+            d = end_d - timedelta(days=delta)
+            if d.weekday() < 5:
+                out.append(d.strftime("%Y-%m-%d"))
+        return out
+
+    def fetch_nav(self, thscode: str, nav_range: str = "fyear") -> List[Tuple[str, float]]:
+        fund_code = thscode.split(".")[0].strip()
+        url = f"https://fund.eastmoney.com/pingzhongdata/{fund_code}.js"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; daily-100-fund/1.0)"},
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+
+        rows: List[Tuple[str, float]] = []
+        m_ac = re.search(r"Data_ACWorthTrend\s*=\s*(\[\[.*?\]\]);", raw, re.S)
+        if m_ac:
+            for item in json.loads(m_ac.group(1)):
+                if isinstance(item, list) and len(item) >= 2 and item[0] and item[1] is not None:
+                    rows.append((_ms_to_date(int(item[0])), float(item[1])))
+        else:
+            m_nw = re.search(r"Data_netWorthTrend\s*=\s*(\[\{.*?\}\]);", raw, re.S)
+            if m_nw:
+                for item in json.loads(m_nw.group(1)):
+                    if isinstance(item, dict) and item.get("x") and item.get("y") is not None:
+                        rows.append((_ms_to_date(int(item["x"])), float(item["y"])))
+
+        if nav_range == "fyear" and rows:
+            cutoff = (date.today() - timedelta(days=365 * 5)).strftime("%Y-%m-%d")
+            rows = [(d, v) for d, v in rows if d >= cutoff]
+        return rows
+
+    def fetch_indicators_range(
+        self, thscode: str, start_date: str, end_date: str
+    ) -> List[Tuple[str, Optional[float], Optional[float], Optional[float]]]:
+        return []
+
+    def fetch_index_snapshots(self, index_thscodes: List[str]) -> Dict[str, Dict[str, Any]]:
+        return {}
+
+
+def create_data_client(prefer_fuyao: bool = True, timeout: int = 20):
+    """Return FuyaoClient if an API key is configured; otherwise fall back to zero-key PublicFundClient."""
+    if prefer_fuyao:
+        key, _ = resolve_fuyao_key()
+        if key:
+            return FuyaoClient(api_key=key, timeout=timeout)
+    return PublicFundClient(timeout=timeout)
+
+
 def _pick_nav_range(last_date: Optional[str], today_str: str) -> Optional[str]:
     if not last_date:
         return "fyear"
@@ -201,7 +278,14 @@ def sync_incremental(
     default_start = (today_d - timedelta(days=365 * history_years)).strftime("%Y-%m-%d")
 
     closed_target = latest_closed_date or latest_closed_trading_day(client)
-    stats = {"synced_funds": 0, "nav_rows_added": 0, "indicator_rows_added": 0, "skipped_up_to_date": 0}
+    has_indicators = getattr(client, "provider_name", "fuyao") == "fuyao"
+    stats = {
+        "provider": getattr(client, "provider_name", "fuyao"),
+        "synced_funds": 0,
+        "nav_rows_added": 0,
+        "indicator_rows_added": 0,
+        "skipped_up_to_date": 0,
+    }
 
     jobs = []
     for f in funds:
@@ -209,7 +293,9 @@ def sync_incremental(
         last_nav = store.latest_nav_date(code)
         last_ind = store.latest_indicator_date(code)
 
-        if closed_target and last_nav and last_ind and last_nav >= closed_target and last_ind >= closed_target:
+        nav_ready = bool(closed_target and last_nav and last_nav >= closed_target)
+        ind_ready = (not has_indicators) or bool(closed_target and last_ind and last_ind >= closed_target)
+        if nav_ready and ind_ready:
             stats["skipped_up_to_date"] += 1
             stats["synced_funds"] += 1
             continue

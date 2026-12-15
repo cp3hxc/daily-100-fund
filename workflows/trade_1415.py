@@ -16,7 +16,7 @@ from core.broker_ths import (
 )
 from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds
 from core.dashboard_builder import build_and_write_outputs
-from core.data_provider import FuyaoClient, sync_incremental
+from core.data_provider import create_data_client, sync_incremental
 from core.notifier import send_wechat_notice
 from core.store import Store
 from core.strategy import compute_fund_metrics, evaluate_day
@@ -119,7 +119,7 @@ def run_trade_pipeline(
                 "writer_handoff": {"triggered": False},
             }
 
-        client = FuyaoClient()
+        client = create_data_client()
         is_td = client.is_trading_day(today_str)
         if not is_td and not force_non_trading_day and effective_dry_run is False:
             return {"skipped": True, "reason": f"{today_str} 非 A 股交易日，自动跳过实盘执行"}

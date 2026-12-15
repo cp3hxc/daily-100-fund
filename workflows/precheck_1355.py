@@ -5,7 +5,7 @@ from typing import Any, Dict
 
 from core.broker_ths import BrokerError, check_health
 from core.config import DATA_DIR, load_local, load_pool
-from core.data_provider import FuyaoClient
+from core.data_provider import create_data_client
 from core.notifier import send_wechat_notice
 from core.store import Store
 
@@ -26,7 +26,7 @@ def run_precheck(target_date: str = "") -> Dict[str, Any]:
     }
 
     try:
-        client = FuyaoClient()
+        client = create_data_client()
         is_td = client.is_trading_day(d_str)
         report["is_trading_day"] = is_td
         report["fuyao_ok"] = True
