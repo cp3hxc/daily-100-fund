@@ -1,9 +1,12 @@
-"""Unified CLI for fund-230-agent."""
+"""Unified CLI for daily-100-fund."""
 
 import argparse
 import functools
 import http.server
 import json
+import os
+import platform
+import shutil
 import socket
 import socketserver
 import sys
@@ -17,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from core.benchmark import run_or_load_backtest
 from core.config import DATA_DIR, load_local, load_pool, load_strategy
 from core.dashboard_builder import _short_fund_name, build_and_write_outputs
-from core.data_provider import create_data_client, sync_incremental
+from core.data_provider import create_data_client, resolve_fuyao_key, sync_incremental
 from core.store import Store
 from workflows.precheck_1355 import run_precheck
 from workflows.reconcile_0900 import run_reconcile
@@ -194,9 +197,78 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
     print(json.dumps({"ok": True, "handoff_summary": summary}, ensure_ascii=False, indent=2))
 
 
+def _scheduler_template_for_os(system_name: str) -> str:
+    lower = system_name.lower()
+    if lower == "darwin":
+        return "ops/install_macos_launchd.sh"
+    if lower == "windows":
+        return "ops/windows_task_scheduler.ps1"
+    return "ops/crontab.example"
+
+
+def build_doctor_report() -> dict:
+    """Fast, offline environment & onboarding check for humans and AI agents."""
+    local = load_local()
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    py_ok = sys.version_info >= (3, 9)
+    system_name = platform.system()
+    local_cfg_path = PROJECT_ROOT / "config" / "local.json"
+    db_path = DATA_DIR / "fund230.db"
+    dash_path = DATA_DIR / "dashboard.json"
+
+    fuyao_key, _ = resolve_fuyao_key()
+    fuyao_configured = bool(fuyao_key)
+    aijijin_path = shutil.which("aijijin")
+    live_enabled = bool(local.get("live_enabled", False))
+    port = int(local.get("dashboard_port", 8230))
+    py_cmd = "py -3" if system_name.lower() == "windows" else "python3"
+
+    next_steps = []
+    if not db_path.is_file():
+        next_steps.append(f"{py_cmd} workflows/cli.py init")
+    next_steps.append(f"{py_cmd} workflows/cli.py run --dry-run")
+    if not _is_port_open(port):
+        next_steps.append(f"{py_cmd} workflows/cli.py serve --port {port}")
+
+    return {
+        "ok": py_ok,
+        "python": {"version": py_ver, "ok": py_ok, "recommended_cmd": py_cmd},
+        "platform": {
+            "system": system_name,
+            "scheduler_template": _scheduler_template_for_os(system_name),
+        },
+        "config": {
+            "local_json_exists": local_cfg_path.is_file(),
+            "live_enabled": live_enabled,
+            "mode": "live" if live_enabled else "dry-run",
+        },
+        "providers": {
+            "fuyao_key_configured": fuyao_configured,
+            "active_data_provider": "fuyao_api" if fuyao_configured else "public_nav_fallback (zero-key)",
+            "broker_cli_installed": bool(aijijin_path),
+        },
+        "state": {
+            "db_initialized": db_path.is_file(),
+            "dashboard_json_exists": dash_path.is_file(),
+            "dashboard_port": port,
+            "dashboard_online": _is_port_open(port),
+        },
+        "next_steps": next_steps,
+    }
+
+
+def cmd_doctor() -> None:
+    report = build_doctor_report()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if not report["ok"]:
+        sys.exit(1)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="fund-230-agent CLI")
+    parser = argparse.ArgumentParser(description="daily-100-fund CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("doctor", help="Fast offline environment and onboarding check for users and AI agents")
 
     p_init = sub.add_parser("init", help="Incremental sync + cached 3y backtest + dashboard JSON")
     p_init.add_argument("--force-backtest", action="store_true", help="Force recompute historical backtest")
@@ -221,7 +293,9 @@ def main() -> None:
     p_serve.add_argument("--demo", action="store_true", help="Serve built-in sanitized demo data without API keys")
 
     args = parser.parse_args()
-    if args.command == "init":
+    if args.command == "doctor":
+        cmd_doctor()
+    elif args.command == "init":
         cmd_init(force_backtest=args.force_backtest)
     elif args.command == "precheck":
         print(json.dumps(run_precheck(), ensure_ascii=False, indent=2))

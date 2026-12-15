@@ -98,15 +98,34 @@ flowchart LR
 
 ---
 
-## 10-Second Quickstart: Zero Dependencies, Zero Keys
+## 10-Second Quickstart: One-Prompt Agent Setup or Manual Run
 
-No `pip install`, no API key registration, and no brokerage login required to try it out. Progress across **3 tiers**:
+No `pip install`, no API key registration, and no brokerage login required to try it out.
+
+### 🤖 Recommended: One-Prompt Autonomous Setup (Claude Code / Cursor / WorkBuddy / Doubao / OpenClaw)
+
+If you use an AI agent with local tool execution, paste this prompt directly — no manual CLI commands needed:
+
+```text
+Deploy https://github.com/cp3hxc/daily-100-fund locally in safe dry-run mode:
+1. If git is unavailable, download and extract the GitHub main branch ZIP;
+2. Run workflows/cli.py doctor (use python3, python, or py -3 on Windows) to verify Python >= 3.9;
+3. Keep live_enabled: false (read-only dry-run), then run init and run --dry-run;
+4. Start the local 8-card dashboard (serve --port 8230) and share the URL plus today's simulated decision.
+```
+
+> The bundled [`SKILL.md`](SKILL.md) includes a step-by-step onboarding SOP so compatible agents automatically handle OS detection, zero-key dry-run verification, and optional Windows/macOS scheduler setup.
+
+---
+
+### Manual Run: 3 Progressive Tiers
 
 ### L0: Offline Demo Dashboard (3 seconds)
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git
 cd daily-100-fund
+python3 workflows/cli.py doctor       # Instant offline environment & scheduler check
 python3 workflows/cli.py serve --demo
 ```
 
@@ -139,13 +158,19 @@ To run real daily orders in an isolated sub-account:
 
 ---
 
-## Use as an AI Agent Skill
+## Use as an AI Agent Skill (Local & Cloud Agents)
 
-The repository includes a standard [`SKILL.md`](SKILL.md) compatible with **Claude Code, Cursor, Codex, Antigravity, WorkBuddy**, and other Agent Skill harnesses. Once loaded, you can drive workflows in natural language:
+The repository includes a standard [`SKILL.md`](SKILL.md) with a built-in onboarding SOP:
 
-- *"Run today's precheck"* → `workflows/cli.py precheck`
-- *"Which of the 8 funds is cheapest today? Run a dry-run"* → `workflows/cli.py run --dry-run`
-- *"Execute today's 14:15 run and refresh the dashboard"* → `workflows/cli.py daily`
+1. **Local / Desktop Agents (Claude Code, Cursor, Codex, Antigravity, WorkBuddy, OpenClaw)**:
+   - Import the repo as a Skill (or paste the one-prompt setup above) and drive workflows in natural language:
+     - *"Check my environment and run a dry-run"* → `workflows/cli.py doctor` + `init` + `run --dry-run`
+     - *"Which of the 8 funds is cheapest today? Run a dry-run"* → `workflows/cli.py run --dry-run`
+     - *"Set up the daily 14:15 schedule for my OS"* → matches `ops/install_macos_launchd.sh`, `ops/windows_task_scheduler.ps1`, or `ops/crontab.example`
+     - *"Execute today's 14:15 run and refresh the dashboard"* → `workflows/cli.py daily`
+2. **Cloud-Only Chat Agents (Doubao Web, Coze, Dify — no local terminal)**:
+   - Point your cloud workflow directly at the live sanitized JSON feed for zero-deployment daily valuation briefings:
+   - Public JSON: `https://cp3hxc.github.io/daily-100-fund/data/dashboard.json`
 
 ---
 

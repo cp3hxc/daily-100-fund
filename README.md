@@ -98,15 +98,34 @@ flowchart LR
 
 ---
 
-## 10 秒上手：零依赖、零 Key 直接跑真实数据
+## 10 秒上手：一句话让 Agent 部署，或手动零依赖运行
 
-不需要 `pip install`，也不需要一上来就注册 API Key 或绑定券商账号，按 **3 档渐进体验**随时开跑：
+不需要 `pip install`，也不需要一上来就注册 API Key 或绑定券商账号。
+
+### 🤖 最推荐：一句话让 AI Agent 自动帮你部署（WorkBuddy / 豆包工作 / Claude Code / Cursor 通用）
+
+如果你在用 **WorkBuddy、豆包桌面端、Claude Code、Cursor、Antigravity、OpenClaw** 等带本地执行能力的 Agent，不用自己敲命令，直接复制下面这段话发给它即可：
+
+```text
+请帮我把 https://github.com/cp3hxc/daily-100-fund 部署到本地并跑通演练模式：
+1. 如果本机没装 git，可以直接下载 GitHub 仓库 ZIP 解压；
+2. 先运行 workflows/cli.py doctor 检查 Python(>=3.9，Windows 兼容 py -3 / python) 环境；
+3. 严禁开启实盘下单（保持默认 live_enabled: false），依次运行 init 和 run --dry-run；
+4. 启动本地 8 卡看板（serve --port 8230），把浏览器访问地址和今日模拟决策摘要发给我。
+```
+
+> 仓库内置了保姆级 [`SKILL.md`](SKILL.md) 安装引导协议，支持 `SKILL.md` 的 Agent 会自动完成环境探测、首跑验证，并按需引导你配置 Windows/macOS 定时任务。
+
+---
+
+### 手动运行：3 档渐进体验
 
 ### L0：离线预览看板（3 秒）
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git
 cd daily-100-fund
+python3 workflows/cli.py doctor       # 一键自检 Python / 系统 / 定时任务模板
 python3 workflows/cli.py serve --demo
 ```
 
@@ -139,13 +158,20 @@ python3 workflows/cli.py serve         # 打开 http://127.0.0.1:8230 看 8 卡�
 
 ---
 
-## 作为 AI Agent Skill 使用
+## 作为 AI Agent Skill 使用（兼容本地与云端 Agent）
 
-仓库根目录内置标准 [`SKILL.md`](SKILL.md)，兼容 **Claude Code / Cursor / Codex / Antigravity / WorkBuddy** 等支持 Agent Skill 协议的工具。安装或指向本仓库后，可以直接用自然语言驱动：
+仓库根目录内置标准 [`SKILL.md`](SKILL.md)（含首次部署交互式引导 SOP），按你使用的 Agent 形态对号入座：
 
-- “帮我跑一下今天的盘前自检” → `workflows/cli.py precheck`
-- “今天 8 只基金哪个最便宜？跑一下演练看看” → `workflows/cli.py run --dry-run`
-- “执行今天 14:15 的实盘并刷新看板” → `workflows/cli.py daily`
+1. **本地 / 桌面型 Agent（WorkBuddy / Claude Code / Cursor / Antigravity / Codex / OpenClaw）**：
+   - 直接把本仓库链接或本地目录导入为 Skill（或在对话中贴入上方「一句话部署」指令）；
+   - 安装后直接用自然语言驱动：
+     - “帮我检查一下当前环境并跑通演练” → `workflows/cli.py doctor` + `init` + `run --dry-run`
+     - “今天 8 只基金哪个最便宜？跑一下演练看看” → `workflows/cli.py run --dry-run`
+     - “帮我按当前系统配好每天 14:15 的定时任务” → 自动匹配 `ops/windows_task_scheduler.ps1` / `ops/install_macos_launchd.sh` / `ops/crontab.example`
+     - “执行今天 14:15 的实盘并刷新看板” → `workflows/cli.py daily`
+2. **纯云端 / 网页型 Agent（豆包网页版 / 豆包工作流 / 扣子 Coze 等无本地终端场景）**：
+   - 无需本地部署 Python，直接把每日自动同步的公开脱敏数据接口喂给云端 Agent 即可搭建“每日估值水温播报与复盘助手”：
+   - 公开 JSON：`https://cp3hxc.github.io/daily-100-fund/data/dashboard.json`
 
 ---
 
