@@ -1,6 +1,7 @@
 ---
 name: daily-100-fund
-description: "Zero-dependency Python 3.9+ mutual fund DCA backtesting, valuation radar, and static dashboard Agent Skill. Defaults to read-only dry-run mode with a built-in zero-key public NAV provider, and supports explicit opt-in live execution via thsfund (aijijin CLI)."
+description: Zero-dependency Python mutual fund DCA backtesting, valuation radar, and static dashboard skill with read-only dry-run default.
+license: MIT
 ---
 
 # daily-100-fund（两点半百元定投 Agent）
