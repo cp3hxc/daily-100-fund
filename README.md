@@ -5,8 +5,8 @@
 **一个零第三方依赖、规则全透明、带公开实盘看板的场外基金定投 Agent**
 
 [![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-实时公开实盘看板-DB2142?style=for-the-badge)](https://cp3hxc.github.io/daily-100-fund/)
+[![Unit Tests](https://github.com/cp3hxc/daily-100-fund/actions/workflows/ci.yml/badge.svg)](https://github.com/cp3hxc/daily-100-fund/actions/workflows/ci.yml)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B_零第三方依赖-1F3A5F?style=flat-square)](https://www.python.org/)
-[![Unit Tests](https://img.shields.io/badge/Tests-unittest_标准库全绿-2ea44f?style=flat-square)](tests/test_strategy.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 [在线看实时实盘看板](https://cp3hxc.github.io/daily-100-fund/) · [10 秒本地预览](#10-秒上手从零配置预览到实盘) · [3 条人话规则](#规则就-3-条大白话) · [Agent Skill 用法](#作为-ai-agent-skill-使用)
