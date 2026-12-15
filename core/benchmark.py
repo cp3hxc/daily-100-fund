@@ -1,0 +1,239 @@
+"""Cached 3-year baseline backtest and incremental live benchmark curve builder."""
+
+from datetime import datetime, timedelta
+from typing import Any, Dict, List
+
+from core.config import config_hash, primary_funds
+from core.store import Store
+from core.strategy import compute_fund_metrics, evaluate_day
+
+
+def _max_drawdown_pct(series: List[Dict[str, Any]], key: str) -> float:
+    peak = -1e18
+    mdd = 0.0
+    for pt in series:
+        r = 1.0 + pt[key] / 100.0
+        if r > peak:
+            peak = r
+        if peak > 0:
+            dd = (r / peak - 1.0) * 100.0
+            if dd < mdd:
+                mdd = dd
+    return round(mdd, 2)
+
+
+def run_or_load_backtest(
+    store: Store,
+    pool: Dict[str, Any],
+    strategy_cfg: Dict[str, Any],
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    Compute 3-year historical backtest using cached Fuyao NAV & indicators,
+    reusing cached result unless config hash changes or new trading dates appear and force=True.
+    """
+    funds = primary_funds(pool)
+    cfg_h = config_hash(pool, strategy_cfg)
+    bench_code = pool["benchmark_primary"]["thscode"]
+
+    # Fast cache check before loading thousands of NAV/indicator rows from SQLite
+    cached = None if force else store.get_backtest_cache(cfg_h)
+    if cached:
+        bench_latest = store.latest_nav_date(bench_code)
+        if bench_latest and cached["as_of_date"] == bench_latest:
+            return cached
+
+    navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
+    pe5ys = {f["thscode"]: store.load_pe5y_series(f["thscode"]) for f in funds}
+
+    common_dates = sorted(set.intersection(*(set(navs[f["thscode"]].keys()) for f in funds)))
+    if not common_dates:
+        return {"summary": {}, "series": [], "as_of_date": ""}
+
+    latest_date = common_dates[-1]
+    if cached and cached["as_of_date"] == latest_date:
+        return cached
+
+    years = int(strategy_cfg.get("backtest_years", 3))
+    ma_window = int(strategy_cfg.get("ma_window", 60))
+    cutoff = (datetime.strptime(latest_date, "%Y-%m-%d") - timedelta(days=365 * years)).strftime("%Y-%m-%d")
+    bt_dates = [d for d in common_dates if d >= cutoff]
+    if len(bt_dates) < 10:
+        bt_dates = common_dates[ma_window:]
+
+    shares = {f["thscode"]: 0.0 for f in funds}
+    last_rebal_idx = {f["thscode"]: -999 for f in funds}
+    pending_rebal_cash = 0.0
+    invested_cum = 0.0
+
+    b_hs300_shares = 0.0
+    b_hs300_cost = 0.0
+    b_eq_shares = {f["thscode"]: 0.0 for f in funds}
+    b_eq_cost = 0.0
+
+    day_buckets = {"0": 0, "1": 0, "2": 0, "3": 0}
+    rebal_count = 0
+    series = []
+
+    for i, d in enumerate(bt_dates):
+        metrics_map = {}
+        holdings_val = {}
+        gap_days = {}
+        for f in funds:
+            c = f["thscode"]
+            metrics_map[c] = compute_fund_metrics(
+                navs[c],
+                pe5ys[c],
+                common_dates,
+                d,
+                ma_window=ma_window,
+                use_pe5y=bool(f.get("has_pe5y", True)),
+            )
+            holdings_val[c] = shares[c] * navs[c][d]
+            gap_days[c] = i - last_rebal_idx[c]
+
+        dec = evaluate_day(
+            trade_date=d,
+            funds=funds,
+            metrics_by_code=metrics_map,
+            holdings_value=holdings_val,
+            last_rebal_gap_days=gap_days,
+            pending_rebal_cash=pending_rebal_cash,
+            cfg=strategy_cfg,
+        )
+
+        # Process sells (proceeds settle into pending_rebal_cash for next day)
+        new_proceeds = 0.0
+        for s in dec["sells"]:
+            c = s["thscode"]
+            sell_val = min(s["sell_amount"], shares[c] * navs[c][d])
+            shares[c] -= sell_val / navs[c][d]
+            new_proceeds += sell_val
+            last_rebal_idx[c] = i
+            rebal_count += 1
+
+        # Process buys (daily budget + settled rebalance rotation)
+        for b in dec["buys"]:
+            c = b["thscode"]
+            shares[c] += b["amount"] / navs[c][d]
+
+        for rb in dec["rebalance_buys"]:
+            c = rb["thscode"]
+            shares[c] += rb["amount"] / navs[c][d]
+            pending_rebal_cash -= rb["amount"]
+
+        pending_rebal_cash += new_proceeds
+        daily_new = float(dec["daily_new_cash"])
+        invested_cum += daily_new
+        day_buckets[str(min(3, int(dec["daily_buy_count"])))] += 1
+
+        if daily_new > 0:
+            b_hs300_cost += daily_new
+            b_hs300_shares += daily_new / navs[bench_code][d]
+            b_eq_cost += daily_new
+            per_fund = daily_new / float(len(funds))
+            for f in funds:
+                b_eq_shares[f["thscode"]] += per_fund / navs[f["thscode"]][d]
+
+        strat_val = sum(shares[f["thscode"]] * navs[f["thscode"]][d] for f in funds) + pending_rebal_cash
+        hs300_val = b_hs300_shares * navs[bench_code][d]
+        eq_val = sum(b_eq_shares[f["thscode"]] * navs[f["thscode"]][d] for f in funds)
+
+        strat_ret = ((strat_val / invested_cum - 1.0) * 100.0) if invested_cum > 0 else 0.0
+        hs300_ret = ((hs300_val / b_hs300_cost - 1.0) * 100.0) if b_hs300_cost > 0 else 0.0
+        eq_ret = ((eq_val / b_eq_cost - 1.0) * 100.0) if b_eq_cost > 0 else 0.0
+
+        series.append(
+            {
+                "date": d,
+                "invested": round(invested_cum, 2),
+                "strategy_val": round(strat_val, 2),
+                "strategy_ret": round(strat_ret, 2),
+                "hs300_val": round(hs300_val, 2),
+                "hs300_ret": round(hs300_ret, 2),
+                "eq_val": round(eq_val, 2),
+                "eq_ret": round(eq_ret, 2),
+            }
+        )
+
+    last = series[-1] if series else {}
+    summary = {
+        "start_date": bt_dates[0] if bt_dates else "",
+        "end_date": bt_dates[-1] if bt_dates else "",
+        "trading_days": len(bt_dates),
+        "total_invested": last.get("invested", 0.0),
+        "strategy_value": last.get("strategy_val", 0.0),
+        "strategy_return_pct": last.get("strategy_ret", 0.0),
+        "strategy_mdd_pct": _max_drawdown_pct(series, "strategy_ret") if series else 0.0,
+        "hs300_value": last.get("hs300_val", 0.0),
+        "hs300_return_pct": last.get("hs300_ret", 0.0),
+        "hs300_mdd_pct": _max_drawdown_pct(series, "hs300_ret") if series else 0.0,
+        "eq_value": last.get("eq_val", 0.0),
+        "eq_return_pct": last.get("eq_ret", 0.0),
+        "eq_mdd_pct": _max_drawdown_pct(series, "eq_ret") if series else 0.0,
+        "alpha_vs_hs300_pct": round(last.get("strategy_ret", 0.0) - last.get("hs300_ret", 0.0), 2),
+        "avg_daily_invest": round(last.get("invested", 0.0) / max(1, len(bt_dates)), 1),
+        "day_buckets": day_buckets,
+        "rebalance_count": rebal_count,
+    }
+    store.save_backtest_cache(cfg_h, latest_date, summary, series)
+    return {"cfg_hash": cfg_h, "as_of_date": latest_date, "summary": summary, "series": series}
+
+
+def append_live_benchmark_point(
+    store: Store,
+    pool: Dict[str, Any],
+    trade_date: str,
+    daily_new_cash: float,
+    real_portfolio_value: float,
+    real_invested_cum: float,
+) -> Dict[str, Any]:
+    """Incrementally update live portfolio vs same-day-same-amount HS300 & Equal-Weight curve."""
+    funds = primary_funds(pool)
+    bench_code = pool["benchmark_primary"]["thscode"]
+    navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
+
+    def latest_price(code: str) -> float:
+        s = navs.get(code, {})
+        if trade_date in s:
+            return s[trade_date]
+        if s:
+            return s[max(s.keys())]
+        return 1.0
+
+    prev = store.get_latest_live_curve_point()
+    hs300_shares = float(prev["bench_hs300_shares"]) if prev else 0.0
+    import json
+
+    eq_shares = json.loads(prev["bench_eq_shares_json"]) if prev else {f["thscode"]: 0.0 for f in funds}
+
+    # Only add shares if this trade_date wasn't already recorded as today's point
+    if not prev or prev["trade_date"] != trade_date:
+        if daily_new_cash > 0:
+            hs300_shares += daily_new_cash / latest_price(bench_code)
+            per_f = daily_new_cash / float(len(funds))
+            for f in funds:
+                c = f["thscode"]
+                eq_shares[c] = float(eq_shares.get(c, 0.0)) + per_f / latest_price(c)
+
+    hs300_val = hs300_shares * latest_price(bench_code)
+    eq_val = sum(float(eq_shares.get(f["thscode"], 0.0)) * latest_price(f["thscode"]) for f in funds)
+
+    ret_pct = ((real_portfolio_value / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
+    hs300_ret = ((hs300_val / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
+    eq_ret = ((eq_val / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
+
+    pt = {
+        "trade_date": trade_date,
+        "invested_cum": round(real_invested_cum, 2),
+        "portfolio_value": round(real_portfolio_value, 2),
+        "return_pct": round(ret_pct, 2),
+        "bench_hs300_value": round(hs300_val, 2),
+        "bench_hs300_return_pct": round(hs300_ret, 2),
+        "bench_eq_value": round(eq_val, 2),
+        "bench_eq_return_pct": round(eq_ret, 2),
+        "bench_hs300_shares": hs300_shares,
+        "bench_eq_shares": eq_shares,
+    }
+    store.upsert_live_curve_point(pt)
+    return pt

@@ -1,0 +1,26 @@
+{
+  "version": "1.0",
+  "unit_amount": 100.0,
+  "max_daily_funds": 3,
+  "equity_pe_buy_threshold": 50.0,
+  "equity_pe_strong_threshold": 35.0,
+  "equity_bias60_buy_threshold": -3.0,
+  "equity_bias60_strong_threshold": -6.0,
+  "equity_bias60_rebalance_threshold": 10.0,
+  "max_bias60_pct": {
+    "equity": 5.0,
+    "gold": 3.0,
+    "bond": 1.5
+  },
+  "single_equity_weight_cap": 0.25,
+  "weight_cap_min_total_val": 3000.0,
+  "defensive_target_weight": 0.30,
+  "rebalance_pe_threshold": 75.0,
+  "rebalance_weight_threshold": 0.25,
+  "rebalance_trim_ratio": 0.20,
+  "rebalance_cooldown_days": 15,
+  "rebalance_min_holding_val": 1000.0,
+  "backtest_years": 3,
+  "ma_window": 60,
+  "plain_summary": "每只固定100元，每天买0到3只：只买近5年估值处于下半区且没短期追高的宽基，顺手配3成黄金和国债稳盘；哪只涨贵了就卖两成换成便宜的；全贵了就0元观望。"
+}
