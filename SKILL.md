@@ -1,6 +1,6 @@
 ---
 name: daily-100-fund
-description: 零依赖场外基金定投实盘管理与可视化看板 Agent。基于近 5 年估值分位与 60 日均线偏离，每个交易日 14:15 生成 0~3 只、每只 100 元的买入或高切低换仓决策，默认纯只读演练，显式解锁后可通过同花顺 thsfund（aijijin CLI）执行实盘，并维护对比基准与 Web 看板。
+description: "Zero-dependency Python 3.9+ mutual fund DCA backtesting, valuation radar, and static dashboard Agent Skill. Defaults to read-only dry-run mode with a built-in zero-key public NAV provider, and supports explicit opt-in live execution via thsfund (aijijin CLI)."
 ---
 
 # daily-100-fund（两点半百元定投 Agent）
