@@ -4,8 +4,11 @@
 
 **一个零第三方依赖、规则全透明、带公开实盘看板的场外基金定投 Agent**
 
+**简体中文** · [English](README_EN.md)
+
 [![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-实时公开实盘看板-DB2142?style=for-the-badge)](https://cp3hxc.github.io/daily-100-fund/)
 [![Unit Tests](https://github.com/cp3hxc/daily-100-fund/actions/workflows/ci.yml/badge.svg)](https://github.com/cp3hxc/daily-100-fund/actions/workflows/ci.yml)
+[![HOL Plugin Scanner](https://github.com/cp3hxc/daily-100-fund/actions/workflows/hol-plugin-scanner.yml/badge.svg)](https://github.com/cp3hxc/daily-100-fund/actions/workflows/hol-plugin-scanner.yml)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B_零第三方依赖-1F3A5F?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
