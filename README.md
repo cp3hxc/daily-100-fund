@@ -108,7 +108,14 @@ GitHub 上很多 AI 炒股项目装几十个包、让几个大模型互相吵架
 4. 启动本地 8 卡看板（serve --port 8230），把浏览器访问地址和今日模拟决策摘要发给我。
 ```
 
-### 方式二：自己敲 4 行命令（零依赖、零 Key 跑真实数据）
+### 方式二：零电脑开机——白嫖 GitHub Actions 每天 14:15 手机推送（推荐 🔥）
+
+不想在自己电脑装环境或挂定时任务？本仓库已开启 **Template Repository**：
+1. 点击右上角绿色 **`Use this template`**（或 **Fork**）复制到你自己的仓库；
+2. 在仓库 `Settings → Secrets and variables → Actions` 中添加 Variable `ENABLE_DAILY_BRIEF=true`；
+3. 按需添加推送 Secret：`NOTIFIER_PROVIDER`（支持 `serverchan` / `pushplus` / `wecom` / `feishu`）与 `NOTIFIER_TOKEN`，每个交易日 `14:15` 自动发送纯只读估值日报到你手机（也可以在 `Actions` 页手动点击 `Run workflow` 立刻体验）。
+
+### 方式三：自己敲 4 行命令（零依赖、零 Key 跑真实数据）
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git && cd daily-100-fund
@@ -119,7 +126,7 @@ python3 workflows/cli.py serve         # 打开 http://127.0.0.1:8230 看你的 
 
 > **只需要离线看一眼效果？** 跳过 `init`，直接 `python3 workflows/cli.py serve --demo`（3 秒启动内置演示看板）。
 
-### 方式三：网页版豆包 / 扣子等纯云端 Agent（零部署）
+### 方式四：网页版豆包 / 扣子等纯云端 Agent（零部署）
 
 直接把每日同步的公开脱敏接口喂给云端 Agent，即可搭建“每日估值播报助手”：
 - 公开数据 JSON：`https://cp3hxc.github.io/daily-100-fund/data/dashboard.json`

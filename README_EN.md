@@ -108,7 +108,13 @@ Deploy https://github.com/cp3hxc/daily-100-fund locally in safe dry-run mode:
 4. Start the local 8-card dashboard (serve --port 8230) and share the URL plus today's simulated decision.
 ```
 
-### Option 2: Run 4 Commands Yourself (Zero Dependencies, Zero Keys)
+### Option 2: Zero-Server Daily Push via GitHub Actions (No Local PC Needed 🔥)
+
+1. Click **`Use this template`** (or **Fork**) to copy this repo to your account;
+2. Add repository variable `ENABLE_DAILY_BRIEF=true` under `Settings → Secrets and variables → Actions`;
+3. Optionally add secrets `NOTIFIER_PROVIDER` (`serverchan` / `pushplus` / `wecom` / `feishu`) and `NOTIFIER_TOKEN` to receive read-only 14:15 trading-day briefings on your phone (or click `Run workflow` in the Actions tab anytime).
+
+### Option 3: Run 4 Commands Yourself (Zero Dependencies, Zero Keys)
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git && cd daily-100-fund
@@ -119,7 +125,7 @@ python3 workflows/cli.py serve         # Open http://127.0.0.1:8230 for the 8-ca
 
 > **Just want an instant offline preview?** Skip `init` and run `python3 workflows/cli.py serve --demo`.
 
-### Option 3: Cloud-Only Chat Agents (Doubao Web / Coze / Dify — Zero Deployment)
+### Option 4: Cloud-Only Chat Agents (Doubao Web / Coze / Dify — Zero Deployment)
 
 Point any cloud workflow directly at the sanitized live JSON feed for daily valuation briefings:
 - Public JSON: `https://cp3hxc.github.io/daily-100-fund/data/dashboard.json`

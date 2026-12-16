@@ -100,4 +100,18 @@ def send_wechat_notice(title: str, content_md: str, notifier_cfg: Dict[str, Any]
         with urllib.request.urlopen(req, timeout=15) as resp:
             return {"sent": True, "provider": "pushplus", "response": json.loads(resp.read().decode("utf-8"))}
 
+    if provider == "feishu":
+        url = (
+            token
+            if token.startswith("https://") or token.startswith("http://")
+            else f"https://open.feishu.cn/open-apis/bot/v2/hook/{urllib.parse.quote(token)}"
+        )
+        body = json.dumps(
+            {"msg_type": "text", "content": {"text": f"{title}\n\n{content_md}"}},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return {"sent": True, "provider": "feishu", "response": json.loads(resp.read().decode("utf-8"))}
+
     return {"sent": False, "provider": provider, "reason": f"unsupported provider: {provider}"}
