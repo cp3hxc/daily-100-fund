@@ -1,5 +1,5 @@
 {
-  "version": "1.1",
+  "version": "2.0",
   "benchmark_primary": {
     "code": "460300",
     "thscode": "460300.OF",
@@ -88,49 +88,6 @@
           "thscode": "000478.OF",
           "name": "建信中证500指数增强A",
           "company": "建信基金",
-          "min_buy": 100,
-          "min_add": 100,
-          "risk_level": 3,
-          "has_pe5y": true
-        }
-      ]
-    },
-    {
-      "track_id": "zz1000",
-      "track_name": "中证1000",
-      "asset_class": "equity",
-      "index_thscode": "000852.SH",
-      "primary": {
-        "code": "011860",
-        "thscode": "011860.OF",
-        "name": "南方中证1000联接指数A",
-        "company": "南方基金",
-        "min_buy": 100,
-        "min_add": 100,
-        "risk_level": 3,
-        "has_pe5y": true,
-        "redeem_settle_days": 3,
-        "redeem_tiers": [
-          {"min_days": 0, "max_days": 7, "rate": 0.015},
-          {"min_days": 7, "max_days": null, "rate": 0.0}
-        ]
-      },
-      "backups": [
-        {
-          "code": "006486",
-          "thscode": "006486.OF",
-          "name": "广发中证1000ETF联接A",
-          "company": "广发基金",
-          "min_buy": 100,
-          "min_add": 100,
-          "risk_level": 3,
-          "has_pe5y": true
-        },
-        {
-          "code": "016630",
-          "thscode": "016630.OF",
-          "name": "易方达中证1000ETF联接A",
-          "company": "易方达基金",
           "min_buy": 100,
           "min_add": 100,
           "risk_level": 3,
@@ -272,6 +229,63 @@
       ]
     },
     {
+      "track_id": "sp500",
+      "track_name": "标普500",
+      "asset_class": "equity",
+      "index_thscode": null,
+      "buy_bias_override": 0.0,
+      "strong_bias_override": -4.0,
+      "rebalance_bias_override": 8.0,
+      "primary": {
+        "code": "050025",
+        "thscode": "050025.OF",
+        "name": "博时标普500ETF联接A",
+        "company": "博时基金",
+        "min_buy": 100,
+        "min_add": 100,
+        "risk_level": 4,
+        "has_pe5y": false,
+        "redeem_settle_days": 4,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 365, "rate": 0.005},
+          {"min_days": 365, "max_days": null, "rate": 0.0}
+        ]
+      },
+      "backups": [
+        {
+          "code": "519981",
+          "thscode": "519981.OF",
+          "name": "长信美国标普100等权重指数(QDII)",
+          "company": "长信基金",
+          "min_buy": 1,
+          "min_add": 1,
+          "risk_level": 5,
+          "has_pe5y": false
+        },
+        {
+          "code": "096001",
+          "thscode": "096001.OF",
+          "name": "大成标普500等权重指数(QDII)A人民币",
+          "company": "大成基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 3,
+          "has_pe5y": false
+        },
+        {
+          "code": "017641",
+          "thscode": "017641.OF",
+          "name": "摩根标普500指数(QDII)人民币A",
+          "company": "摩根基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 3,
+          "has_pe5y": false
+        }
+      ]
+    },
+    {
       "track_id": "gold",
       "track_name": "黄金",
       "asset_class": "gold",
@@ -358,6 +372,49 @@
           "min_buy": 10,
           "min_add": 10,
           "risk_level": 2,
+          "has_pe5y": false
+        }
+      ]
+    },
+    {
+      "track_id": "short_bond",
+      "track_name": "超短债",
+      "asset_class": "short_bond",
+      "index_thscode": null,
+      "primary": {
+        "code": "070009",
+        "thscode": "070009.OF",
+        "name": "嘉实超短债债券C",
+        "company": "嘉实基金",
+        "min_buy": 100,
+        "min_add": 100,
+        "risk_level": 2,
+        "has_pe5y": false,
+        "redeem_settle_days": 1,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": null, "rate": 0.0}
+        ]
+      },
+      "backups": [
+        {
+          "code": "006662",
+          "thscode": "006662.OF",
+          "name": "易方达安悦超短债A",
+          "company": "易方达基金",
+          "min_buy": 100,
+          "min_add": 100,
+          "risk_level": 2,
+          "has_pe5y": false
+        },
+        {
+          "code": "005992",
+          "thscode": "005992.OF",
+          "name": "光大超短债A",
+          "company": "光大保德信基金",
+          "min_buy": 100,
+          "min_add": 100,
+          "risk_level": 1,
           "has_pe5y": false
         }
       ]

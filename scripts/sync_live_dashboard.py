@@ -21,8 +21,11 @@ TARGET_JSON = REPO_ROOT / "docs" / "data" / "dashboard.json"
 ALLOWED_TOP_KEYS = {
     "generated_at",
     "mode",
+    "strategy_version",
+    "pool_count",
     "rules_summary",
     "unit_amount",
+    "max_daily_budget",
     "max_daily_funds",
     "market_pulse",
     "allocation",

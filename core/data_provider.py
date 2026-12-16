@@ -290,11 +290,12 @@ def sync_incremental(
     jobs = []
     for f in funds:
         code = f["thscode"]
+        use_pe = has_indicators and bool(f.get("has_pe5y", True))
         last_nav = store.latest_nav_date(code)
         last_ind = store.latest_indicator_date(code)
 
         nav_ready = bool(closed_target and last_nav and last_nav >= closed_target)
-        ind_ready = (not has_indicators) or bool(closed_target and last_ind and last_ind >= closed_target)
+        ind_ready = (not use_pe) or bool(closed_target and last_ind and last_ind >= closed_target)
         if nav_ready and ind_ready:
             stats["skipped_up_to_date"] += 1
             stats["synced_funds"] += 1
@@ -302,10 +303,14 @@ def sync_incremental(
 
         nav_range = _pick_nav_range(last_nav, today_str)
         ind_start = (
-            default_start
-            if not last_ind
-            else (datetime.strptime(last_ind, "%Y-%m-%d") - timedelta(days=force_refresh_recent_days)).strftime(
-                "%Y-%m-%d"
+            ""
+            if not use_pe
+            else (
+                default_start
+                if not last_ind
+                else (datetime.strptime(last_ind, "%Y-%m-%d") - timedelta(days=force_refresh_recent_days)).strftime(
+                    "%Y-%m-%d"
+                )
             )
         )
         jobs.append((code, last_nav, nav_range, ind_start))
@@ -323,7 +328,7 @@ def sync_incremental(
                     "%Y-%m-%d"
                 )
                 nav_rows = [(d, v) for d, v in nav_rows if d >= cutoff]
-        ind_rows = client.fetch_indicators_range(code, ind_start, today_str) if ind_start <= today_str else []
+        ind_rows = client.fetch_indicators_range(code, ind_start, today_str) if (ind_start and ind_start <= today_str) else []
         return code, nav_rows, ind_rows
 
     with ThreadPoolExecutor(max_workers=4) as executor:

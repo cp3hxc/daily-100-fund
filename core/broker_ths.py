@@ -1,6 +1,7 @@
 """Strict wrapper around the official aijijin CLI (thsfund >= 0.3.0)."""
 
 import json
+import math
 import subprocess
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -258,9 +259,12 @@ def preflight_buy_check(fund_code: str, amount: float) -> Dict[str, Any]:
     if ptype in ("0105", "0107"):
         raise BrokerError(f"基金 {fund_code} 属于受限产品类型({ptype})，中止下单")
 
-    min_buy = float(d.get("minBuy") or bean.get("minBuy") or 0.0)
+    min_buy = _parse_float(d.get("minBuy") or bean.get("minBuy"), 0.0)
+    max_buy = _parse_float(d.get("maxBuy") or bean.get("maxBuy"), 0.0)
     if amount < min_buy:
         raise BrokerError(f"基金 {fund_code} 起购金额为 {min_buy} 元，当前计划买入 {amount} 元不满足")
+    if max_buy > 0 and amount > max_buy:
+        raise BrokerError(f"基金 {fund_code} 单日限购 {max_buy:.2f} 元，当前计划买入 {amount:.2f} 元超限")
 
     if d.get("moneytostockTzeroFlag") != "1" or not (d.get("fundtzeroList") or []):
         raise BrokerError(f"基金 {fund_code} 不支持同花顺钱包申购，按安全规则中止当日下单")
@@ -269,9 +273,175 @@ def preflight_buy_check(fund_code: str, amount: float) -> Dict[str, Any]:
     return {
         "fund_code": fund_code,
         "min_buy": min_buy,
+        "max_buy": max_buy,
         "wallet_account_id": wallet_id,
         "cust_id": str(d.get("custId") or ""),
     }
+
+
+def resolve_buy_orders_with_backups(
+    buys: List[Dict[str, Any]],
+    pool: Dict[str, Any],
+    unit_amount: float = 100.0,
+    preflight_fn=None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Resolve planned buy orders against live subscribe limits (especially QDII quotas):
+    1. Try primary fund at planned amount.
+    2. If primary is suspended/capped, try backups in order at full planned amount.
+    3. If all candidates are capped below planned amount, step down to max_buy >= unit_amount (50-RMB step).
+    4. If the entire track is suspended or capped < unit_amount, reroute 1 unit into short_bond piggybank.
+    """
+    if not buys:
+        return [], []
+
+    pf_check = preflight_fn or preflight_buy_check
+    tracks_by_primary = {}
+    piggy_fund = None
+    for tr in pool.get("tracks", []):
+        p = tr.get("primary") or {}
+        if p.get("code"):
+            tracks_by_primary[str(p["code"])] = tr
+        if tr.get("asset_class") == "short_bond" and p.get("code"):
+            piggy_fund = dict(p)
+            piggy_fund["track_name"] = tr.get("track_name", "超短债")
+            piggy_fund["asset_class"] = "short_bond"
+
+    resolved: List[Dict[str, Any]] = []
+    notes: List[Dict[str, Any]] = []
+    existing_codes = {str(b["code"]) for b in buys}
+
+    for b in buys:
+        orig_code = str(b["code"])
+        planned_amt = float(b["amount"])
+        try:
+            pf_check(orig_code, planned_amt)
+            resolved.append(dict(b))
+            continue
+        except BrokerError as first_err:
+            first_msg = str(first_err)
+
+        track = tracks_by_primary.get(orig_code) or {}
+        backups = list(track.get("backups") or [])
+        switched = False
+        best_stepdown = None  # (step_amt, cand_dict)
+
+        # Check primary for step-down if planned_amt > unit_amount
+        if planned_amt > unit_amount:
+            try:
+                pf_min = pf_check(orig_code, unit_amount)
+                cap = float(pf_min.get("max_buy") or 0.0)
+                if cap >= unit_amount:
+                    step_amt = min(planned_amt, math.floor(cap / 50.0) * 50.0)
+                    if step_amt >= unit_amount:
+                        best_stepdown = (step_amt, {"code": orig_code, "thscode": b["thscode"], "name": b["name"]})
+            except BrokerError:
+                pass
+
+        for bk in backups:
+            bk_code = str(bk["code"])
+            try:
+                pf_check(bk_code, planned_amt)
+                nb = dict(b)
+                nb["code"] = bk_code
+                nb["thscode"] = bk.get("thscode") or f"{bk_code}.OF"
+                nb["name"] = bk.get("name") or b["name"]
+                nb["switched_from"] = orig_code
+                nb["reason"] = f"{b.get('reason', '')}（主标的限购/暂停，已自动切换备用标的）"
+                resolved.append(nb)
+                notes.append(
+                    {
+                        "track_name": b.get("track_name", ""),
+                        "from_code": orig_code,
+                        "to_code": bk_code,
+                        "action": "backup_switch",
+                        "amount": planned_amt,
+                        "reason": first_msg,
+                    }
+                )
+                switched = True
+                break
+            except BrokerError:
+                if planned_amt > unit_amount:
+                    try:
+                        pf_bk = pf_check(bk_code, unit_amount)
+                        cap = float(pf_bk.get("max_buy") or 0.0)
+                        if cap >= unit_amount:
+                            step_amt = min(planned_amt, math.floor(cap / 50.0) * 50.0)
+                            if step_amt >= unit_amount and (best_stepdown is None or step_amt > best_stepdown[0]):
+                                best_stepdown = (step_amt, bk)
+                    except BrokerError:
+                        pass
+
+        if switched:
+            continue
+
+        if best_stepdown is not None:
+            step_amt, cand = best_stepdown
+            nb = dict(b)
+            nb["code"] = str(cand["code"])
+            nb["thscode"] = cand.get("thscode") or f"{cand['code']}.OF"
+            nb["name"] = cand.get("name") or b["name"]
+            nb["amount"] = float(step_amt)
+            nb["multiplier"] = round(float(step_amt) / unit_amount, 2)
+            nb["reason"] = f"{b.get('reason', '')}（受单日限购约束自动降档至{int(step_amt)}元）"
+            resolved.append(nb)
+            notes.append(
+                {
+                    "track_name": b.get("track_name", ""),
+                    "from_code": orig_code,
+                    "to_code": nb["code"],
+                    "action": "quota_stepdown",
+                    "amount": float(step_amt),
+                    "reason": first_msg,
+                }
+            )
+            continue
+
+        # Whole track blocked or capped < unit_amount: fallback to short_bond piggybank
+        if piggy_fund and piggy_fund["code"] != orig_code:
+            p_code = str(piggy_fund["code"])
+            try:
+                pf_check(p_code, unit_amount)
+                merged = False
+                for rb in resolved:
+                    if str(rb["code"]) == p_code:
+                        rb["amount"] = round(float(rb["amount"]) + unit_amount, 2)
+                        merged = True
+                        break
+                if not merged:
+                    resolved.append(
+                        {
+                            "thscode": piggy_fund["thscode"],
+                            "code": p_code,
+                            "name": piggy_fund["name"],
+                            "track_name": piggy_fund["track_name"],
+                            "asset_class": "short_bond",
+                            "amount": float(unit_amount),
+                            "multiplier": 1.0,
+                            "is_piggybank": True,
+                            "source": "quota_fallback",
+                            "reason": f"{b.get('track_name', '')}全线暂停/限购，自动转存{int(unit_amount)}元至超短债存钱罐",
+                        }
+                    )
+                    existing_codes.add(p_code)
+                notes.append(
+                    {
+                        "track_name": b.get("track_name", ""),
+                        "from_code": orig_code,
+                        "to_code": p_code,
+                        "action": "piggybank_fallback",
+                        "amount": float(unit_amount),
+                        "reason": first_msg,
+                    }
+                )
+                continue
+            except BrokerError:
+                pass
+
+        raise BrokerError(first_msg)
+
+    return resolved, notes
 
 
 def _extract_agreement_url(jump_action: str) -> str:

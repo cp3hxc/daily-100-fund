@@ -27,7 +27,7 @@
 >
 > | Daily Ticket | Trading Cadence | Sync Behavior | Live vs. Backtest |
 > | :--- | :--- | :--- | :--- |
-> | **100 CNY** / fund<br/>**0–300 CNY** / day | `14:15` decision on trading days<br/>`09:00` next-day T+1 reconcile | Auto-sanitized & pushed from local runner to GitHub Pages<br/>*(skips holidays; resumes on next run if host is offline)* | Strictly separates **live holdings** from **3-year backtests** — never mixes simulated curves with real P&L |
+> | **100 CNY** base (`1x/1.5x/2x`)<br/>**300 CNY** daily cap | `14:15` decision on trading days<br/>`09:00` next-day T+1 reconcile | Auto-sanitized & pushed from local runner to GitHub Pages<br/>*(skips holidays; resumes on next run if host is offline)* | Strictly separates **live holdings** from **3-year backtests** — never mixes simulated curves with real P&L |
 
 <p align="center">
   <a href="https://cp3hxc.github.io/daily-100-fund/" target="_blank">
@@ -50,32 +50,34 @@ Most open-source AI trading repos install dozens of packages and burn tokens hav
 
 ---
 
-## 3 Plain Rules
+## 3 Plain Rules (Strategy V2.0)
 
-Tracks **8 low-fee China A-share Class-A mutual funds** (6 broad equities: CSI 300 / CSI 500 / CSI 1000 / ChiNext / STAR 50 / CSI Dividend + 2 defensive: Gold / Policy Bank Bonds — fully customizable in [`config/pool.json`](config/pool.json)).
+Tracks **9 low-fee cross-market mutual funds** (5 China A-share equities: CSI 300 / CSI 500 / ChiNext / STAR 50 / CSI Dividend + 1 US equity: **S&P 500** + 2 defensive: Gold / Policy Bank Bonds + 1 cash-reserve **Short-Duration Bond Piggybank** — fully customizable in [`config/pool.json`](config/pool.json), with automatic QDII quota backup fallback).
 
-Every trading day at `14:15`, each picked fund gets **100 CNY**, buying **0–3 funds (0–300 CNY)** total:
+Every trading day at `14:15`, base unit is **100 CNY**, capped at **300 CNY/day**:
 
-1. **Buy cheap equities (up to 2 funds)**: pick the cheapest undervalued equity fund with no short-term chase; if #2 is deeply undervalued too, buy both (pause any fund at `>= 25%` portfolio weight). Built-in **intraday anti-chase guards**: blocks buys surging `> +2%` intraday, boosts dips `<= -1.5%`, and flags single-day 5Y PE jumps `> 15%`.
-2. **Keep 30% in Gold & Bonds (up to 1 fund)**: if Gold + Bonds are below 30% (or no equity qualifies), add the cheaper defensive fund. **If everything is expensive, buy 0 CNY.**
-3. **Trim winners & rotate (take profit = rebalance)**: when an equity fund becomes expensive or overweight after a 15-trading-day cooldown, redeem `20%` with a **FIFO `>= 7`-day penalty-free guard** (avoiding 1.5% short-term fees) and rotate into cheaper tracks.
+1. **Scale into cheap equities (`1.0x / 1.5x / 2.0x`)**: dynamically sizes buys by valuation depth (`100` / `150` / `200 CNY`), picking up to 2 undervalued tracks within the **300 CNY daily cap** (pausing any single track at `>= 25%` portfolio weight). Built-in **intraday anti-chase guards**: blocks buys surging `> +2%` intraday, boosts dips `<= -1.5%`, and flags single-day 5Y PE jumps `> 15%`.
+2. **Gold & Bond cushion + Short-Bond Piggybank**: tops up Gold or Policy Bonds when combined weight is below 30% (capped at 40%). **When all equities are expensive, routes 100 CNY into the Short-Duration Bond Piggybank** (up to 30% weight) so saving momentum continues without chasing highs.
+3. **Trim winners & reload from the Piggybank**: trims `20%` from overbought equities or Gold (`>= +8%` above 60-day MA) after a 15-trading-day cooldown with a **FIFO `>= 7`-day penalty-free guard**; when deep-discount equities appear and the Piggybank holds `>= 200 CNY` (`>= 7d` zero redeem fee), automatically reloads `25%` as dry powder.
+
+> **3-Year Backtest (`2023-12-18` to `2026-12-15`, 728 trading days)**: Total return **`+21.53%`** (vs. CSI 300 DCA `+7.13%`, `+14.40%` alpha; 9-fund equal-weight `+12.72%`), annualized **XIRR `+12.22%`**, max drawdown **`-15.25%`** (Calmar `0.80`), `0` idle skip days (`192` piggybank save days, `29` dry-powder reloads, `10` gold trims).
 
 <details>
 <summary>Exact thresholds & more dashboard cards (PE percentile / 60-day MA / daily poster)</summary>
 
-- **Exact parameters** (see [`config/strategy.json`](config/strategy.json)): equities buy at 5Y PE percentile `< 50%` (deep cheap `< 35%` triggers #2), STAR 50 uses 60-day MA deviation `<= -3%`; intraday anti-chase `max_intraday_buy_pct: 2.0%`, dip priority `intraday_dip_bonus_pct: -1.5%`, valuation jump alert `pe5y_jump_alert_pct: 15.0%`; trim at `PE percentile >= 75%` or weight `> 25%` (guarded by FIFO `>= 7`-day penalty-free shares and `>= 100 CNY` minimum sell).
+- **Exact parameters** (see [`config/strategy.json`](config/strategy.json)): A-share equities buy at 5Y PE percentile `< 50%` (`<= 35%` → `1.5x`, `<= 20%` → `2.0x`), STAR 50 uses 60-day MA deviation `<= -3%` (`< -6%` → `1.5x`, `< -10%` → `2.0x`), S&P 500 uses 60-day MA deviation `<= 0%` (`< -4%` → `1.5x`, `>= +8%` → trim); intraday anti-chase `max_intraday_buy_pct: 2.0%`, dip priority `intraday_dip_bonus_pct: -1.5%`, valuation jump alert `pe5y_jump_alert_pct: 15.0%`; all redemptions enforce FIFO `>= 7`-day penalty-free shares and `>= 100 CNY` minimum sell.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/card-radar.png" alt="8-Fund Valuation Radar" width="100%" />
+      <img src="docs/assets/card-radar.png" alt="9-Asset Valuation Radar" width="100%" />
       <br />
-      <sub><b>8-Fund Valuation Radar</b>: spot the cheapest track at a glance</sub>
+      <sub><b>9-Asset Valuation Radar</b>: A-shares, S&amp;P 500, Gold/Bonds &amp; Piggybank at a glance</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/card-perf.png" alt="3-Year Backtest vs Benchmarks" width="100%" />
       <br />
-      <sub><b>3-Year Backtest</b>: compared against equal-weight DCA & CSI 300</sub>
+      <sub><b>3-Year Backtest</b>: +21.53% / XIRR +12.22% vs. 9-fund equal-weight &amp; CSI 300</sub>
     </td>
   </tr>
 </table>

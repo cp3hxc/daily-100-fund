@@ -6,8 +6,15 @@
     "110026": "易方达创业板",
     "011614": "工银瑞信科创50",
     "012643": "招商中证红利",
+    "050025": "博时标普500",
+    "519981": "长信标普100",
+    "096001": "大成标普500等权",
+    "017641": "摩根标普500",
     "002610": "博时黄金",
     "003376": "广发国开债",
+    "070009": "嘉实超短债",
+    "006662": "易方达安悦超短债",
+    "005992": "光大超短债",
   };
 
   const INDEX_TRACK_NAMES = {
@@ -17,8 +24,15 @@
     "110026": "创业板",
     "011614": "科创50",
     "012643": "中证红利",
+    "050025": "标普500",
+    "519981": "标普500",
+    "096001": "标普500",
+    "017641": "标普500",
     "002610": "黄金",
     "003376": "国开债",
+    "070009": "超短债",
+    "006662": "超短债",
+    "005992": "超短债",
   };
 
   function indexTrackName(code, trackName, fallback) {
@@ -28,7 +42,7 @@
   const CARD_LABELS = {
     "card-daily-poster": "发车战报",
     "card-discipline": "攻防仓位与策略纪律",
-    "card-radar": "8 大指数估值水位",
+    "card-radar": "9 大资产估值水位",
     "card-calendar": "实盘盈亏与发车日历",
     "card-returns": "实盘投资收益",
     "card-perf": "近 3 年历史回测",
@@ -108,10 +122,23 @@
 
   function posterPlainTag(item, bInfo) {
     if (item.sell_amount) {
+      if (item.sell_kind === "piggybank_reload" || item.asset_class === "short_bond") {
+        return { text: "抽弹药", cls: "is-piggy" };
+      }
       return { text: "止盈", cls: "is-sell" };
+    }
+    if (item.is_piggybank || item.asset_class === "short_bond") {
+      return { text: "存钱罐", cls: "is-piggy" };
     }
     if (item.asset_class === "gold" || item.asset_class === "bond") {
       return { text: "底仓", cls: "is-def" };
+    }
+    const mult = Number(item.multiplier || 1);
+    if (mult >= 2) {
+      return { text: "2x 黄金坑", cls: "is-cheap" };
+    }
+    if (mult >= 1.5) {
+      return { text: "1.5x 加码", cls: "is-cheap" };
     }
     if (bInfo && bInfo.pe5y !== null && bInfo.pe5y !== undefined) {
       const pe = Number(bInfo.pe5y);
@@ -122,6 +149,7 @@
   }
 
   function radarShortStatus(label) {
+    if (label === "存钱罐") return { text: "存钱罐", cls: "piggy" };
     if (label === "很便宜") return { text: "很便宜", cls: "cheap" };
     if (label === "偏便宜") return { text: "偏便宜", cls: "cheap" };
     if (label === "偏贵" || label === "偏高") return { text: "偏贵", cls: "high" };
@@ -285,9 +313,12 @@
     const blocked = dec.intraday_blocked || [];
     const items = [...(dec.buys || []), ...(dec.rebalance_buys || []), ...sells];
 
+    const onlyPiggy = (dec.buys || []).length === 1 && Boolean(dec.buys[0].is_piggybank) && sells.length === 0;
     let headlineHtml = "";
     if (totalAmt <= 0 && sells.length === 0) {
       headlineHtml = `今日 <span class="hl-red">0 元</span> · 管住手观望`;
+    } else if (onlyPiggy) {
+      headlineHtml = `今日存 <span class="hl-red">${totalAmt.toFixed(0)} 元</span> · 超短债存钱罐`;
     } else if (sells.length > 0 && buyCount > 0) {
       headlineHtml = `今日买 <span class="hl-red">${buyCount} 只</span>共 ${totalAmt.toFixed(0)} 元 · 含调仓`;
     } else {
@@ -310,9 +341,15 @@
           const bInfo = boardMap[it.code] || {};
           const sName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
           const tag = posterPlainTag(it, bInfo);
-          const amtTxt = isSell ? `卖 ${Number(it.sell_amount).toFixed(0)} 元` : "+100 元";
+          const amtNum = Number(isSell ? it.sell_amount : it.amount || 100);
+          const isReload = isSell && (it.sell_kind === "piggybank_reload" || it.asset_class === "short_bond");
+          const amtTxt = isSell
+            ? `${isReload ? "抽" : "卖"} ${amtNum.toFixed(0)} 元`
+            : `+${amtNum.toFixed(0)} 元`;
           let metricSub = "";
-          if (bInfo.asset_class === "equity" && bInfo.pe5y !== null && bInfo.pe5y !== undefined) {
+          if (bInfo.asset_class === "short_bond" || it.asset_class === "short_bond") {
+            metricSub = "满 7 天 0 赎回费 · 弹药存钱罐";
+          } else if (bInfo.asset_class === "equity" && bInfo.pe5y !== null && bInfo.pe5y !== undefined) {
             metricSub = `近 5 年 PE 分位 ${Number(bInfo.pe5y).toFixed(1)}%`;
           } else if (bInfo.bias60_pct !== null && bInfo.bias60_pct !== undefined) {
             const bVal = Number(bInfo.bias60_pct);
@@ -418,6 +455,10 @@
     const hasAlloc = Number(alloc.equity_amount || 0) + Number(alloc.defensive_amount || 0) > 0;
     const targetDef = Number(alloc.defensive_target_pct || 30);
     const eqPct = hasAlloc ? Number(alloc.equity_pct || 0) : 70;
+    const shortBondPct = hasAlloc ? Number(alloc.short_bond_pct || 0) : 0;
+    const goldBondPct = hasAlloc
+      ? Number(alloc.gold_bond_pct !== undefined ? alloc.gold_bond_pct : Math.max(0, Number(alloc.defensive_pct || 0) - shortBondPct))
+      : targetDef;
     const defPct = hasAlloc ? Number(alloc.defensive_pct || 0) : targetDef;
     const defOk = !hasAlloc || defPct >= targetDef - 0.5;
 
@@ -468,12 +509,14 @@
         </div>
         <div class="alloc-bar">
           <div class="alloc-seg-eq" style="width:${eqPct}%"></div>
-          <div class="alloc-seg-def" style="width:${defPct}%"></div>
+          <div class="alloc-seg-def" style="width:${goldBondPct}%"></div>
+          ${shortBondPct > 0 ? `<div class="alloc-seg-piggy" style="width:${shortBondPct}%"></div>` : ""}
           <div class="alloc-target-line" style="left:${100 - targetDef}%" title="防守底仓 30% 目标线"></div>
         </div>
         <div class="alloc-legend num">
           <span><i class="legend-dot" style="background:var(--navy)"></i>宽基进攻 ${eqPct.toFixed(1)}%</span>
-          <span><i class="legend-dot" style="background:#D97706"></i>黄金+国债防守 ${defPct.toFixed(1)}%</span>
+          <span><i class="legend-dot" style="background:#D97706"></i>黄金+国债 ${goldBondPct.toFixed(1)}%</span>
+          ${shortBondPct > 0 ? `<span><i class="legend-dot" style="background:#0F766E"></i>超短债罐 ${shortBondPct.toFixed(1)}%</span>` : ""}
         </div>
       </div>
 
@@ -507,15 +550,21 @@
 
   function renderRadarRow(row, isDefensive) {
     const action = String(row.today_action || "观望");
-    const isBuy = action.includes("买入");
-    const isSell = action.includes("减仓");
+    const isShortBond = row.asset_class === "short_bond";
+    const isPiggySave = action.includes("存入");
+    const isReload = action.includes("抽弹药");
+    const isBuy = action.includes("买入") || isPiggySave;
+    const isSell = action.includes("减仓") || isReload;
     const isBlocked = Boolean(row.intraday_blocked) || action.includes("急拉");
 
     const bias = Number(row.bias60_pct || 0);
     let dotPct = 50;
     let ticksHtml = "";
 
-    if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
+    if (isShortBond) {
+      dotPct = 50;
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="稳健弹药库"></span>`;
+    } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
       const pe = Number(row.pe5y);
       dotPct = Math.max(3, Math.min(97, pe));
       ticksHtml = `
@@ -523,25 +572,44 @@
         <span class="thermo-tick" style="left:50%" title="50% 低估线"></span>
         <span class="thermo-tick" style="left:75%" title="75% 偏贵线"></span>
       `;
+    } else if (!isDefensive && row.track_name === "标普500") {
+      dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="0% 60日均线低估线"></span>`;
     } else {
       dotPct = Math.max(4, Math.min(96, ((bias + 12) / 18) * 100));
       ticksHtml = `<span class="thermo-tick" style="left:66.7%" title="0% 60日均线"></span>`;
     }
 
     const st = radarShortStatus(row.status_label);
-    const pillCls = isBuy
+    const pillCls = isPiggySave
+      ? "action-pill is-piggy"
+      : isBuy
       ? "action-pill is-buy"
       : isSell
       ? "action-pill is-sell"
       : isBlocked
       ? "action-pill is-blocked"
       : "action-pill";
-    const pillTxt = isBuy ? "+100元" : isSell ? "减2成" : isBlocked ? "急拉跳过" : "观望";
-    const rowCls = isBuy ? "is-buy" : isSell ? "is-sell" : isBlocked ? "is-blocked" : "";
-    const metricTxt =
-      !isDefensive && row.pe5y !== null && row.pe5y !== undefined
-        ? `PE分位 ${Number(row.pe5y).toFixed(1)}%`
-        : `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}%`;
+    const buyAmt = Number(row.buy_amount || 100);
+    const mult = Number(row.multiplier || 1);
+    let pillTxt = "观望";
+    if (isPiggySave) {
+      pillTxt = `存${buyAmt.toFixed(0)}元`;
+    } else if (isBuy) {
+      pillTxt = mult > 1 ? `+${buyAmt.toFixed(0)}元(${mult}x)` : `+${buyAmt.toFixed(0)}元`;
+    } else if (isReload) {
+      pillTxt = action.replace(" ", "");
+    } else if (isSell) {
+      pillTxt = "减2成";
+    } else if (isBlocked) {
+      pillTxt = "急拉跳过";
+    }
+    const rowCls = isPiggySave ? "is-piggy" : isBuy ? "is-buy" : isSell ? "is-sell" : isBlocked ? "is-blocked" : "";
+    const metricTxt = isShortBond
+      ? `弹药库 · 60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(2)}%`
+      : !isDefensive && row.pe5y !== null && row.pe5y !== undefined
+      ? `PE分位 ${Number(row.pe5y).toFixed(1)}%`
+      : `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}%`;
     const jumpHtml = row.pe5y_jump_alert
       ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
       : "";
@@ -576,6 +644,7 @@
     const dec = data.latest_decision || {};
     const pulse = data.market_pulse || {};
     const board = dec.board || [];
+    const totalCnt = board.length || Number(data.pool_count || 9);
 
     const equities = board.filter((r) => r.asset_class === "equity");
     const defensives = board.filter((r) => r.asset_class !== "equity");
@@ -587,18 +656,18 @@
     box.innerHTML = `
       <div class="radar-head">
         <div class="radar-head-top">
-          <h2 class="card-title">8 大指数估值水位</h2>
+          <h2 class="card-title">${totalCnt} 大资产估值水位</h2>
           <span class="radar-date num">${esc(dec.trade_date || "--")}</span>
         </div>
         <div class="radar-head-sub">
-          <div class="card-sub">宽基看近 5 年 PE 分位 · 科创50/黄金/国开债看 60 日均线偏离</div>
+          <div class="card-sub">A股宽基看近 5 年 PE 分位 · 科创50/标普500/金债看 60 日均线 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
           ${avgTemp !== null ? `<span class="radar-temp-pill num">宽基均温 <strong>${avgTemp.toFixed(1)}°</strong></span>` : ""}
         </div>
       </div>
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>宽基进攻（${equities.length} 只 · PE 分位 / 60 日偏离）</span>
+          <span>权益进攻（${equities.length} 只 · 越跌买越重 1x/1.5x/2x）</span>
           <span class="radar-scale-hint">便宜 ← 水位 → 偏贵</span>
         </div>
         <div class="radar-table">
@@ -608,7 +677,7 @@
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>防守底仓（${defensives.length} 只 · 60 日均线偏离）</span>
+          <span>防守底仓 &amp; 超短债存钱罐（${defensives.length} 只）</span>
         </div>
         <div class="radar-table">
           ${defensives.map((r) => renderRadarRow(r, true)).join("")}
@@ -956,7 +1025,7 @@
         <div class="ret-kpi-box">
           <div class="ret-kpi-label">跑赢沪深 300</div>
           <div class="ret-kpi-val num ${alphaCls}">${alphaTxt}</div>
-          <div class="ret-kpi-sub num">${rs.alpha_vs_eq_pct != null ? `相对8只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "同日同额扣款对标"}</div>
+          <div class="ret-kpi-sub num">${rs.alpha_vs_eq_pct != null ? `相对${Number(data.pool_count || 9)}只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "同日同额扣款对标"}</div>
         </div>
       </div>
 
@@ -965,7 +1034,7 @@
           <span class="ret-panel-title">实盘累计收益率走势</span>
           <div class="ret-panel-legend">
             <span><i class="line-swatch red"></i> 实盘</span>
-            <span><i class="line-swatch navy"></i> 8只等权</span>
+            <span><i class="line-swatch navy"></i> ${Number(data.pool_count || 9)}只等权</span>
             <span><i class="line-swatch slate"></i> 沪深300</span>
           </div>
         </div>
@@ -1136,12 +1205,15 @@
     const hsVal = Number(s.hs300_return_pct || 0);
     const alphaHs = Number(s.alpha_vs_hs300_pct || 0);
     const buckets = s.day_buckets || {};
+    const poolCnt = Number(s.pool_count || data.pool_count || 9);
+    const piggyDays = Number(s.piggybank_days || 0);
+    const xirrVal = s.strategy_xirr_pct != null ? Number(s.strategy_xirr_pct) : null;
     const footLeft = `两点半不看盘 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
 
     box.innerHTML = `
       <div class="card-header">
         <div class="card-title-wrap">
-          <div class="card-kicker">方法有效性历史回测参考</div>
+          <div class="card-kicker">V${esc(data.strategy_version || "2.0")} 策略历史回测参考 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
           <h2 class="card-title">近 3 年历史回测 vs 双基准</h2>
         </div>
         <span class="pill is-warn">历史回测 · 非实盘</span>
@@ -1153,7 +1225,7 @@
           <div class="perf-kpi-val num up">${fmtPct(stratVal)}</div>
         </div>
         <div class="perf-kpi-box">
-          <div class="perf-kpi-label"><span class="line-swatch navy"></span><span>8 只等权基准</span></div>
+          <div class="perf-kpi-label"><span class="line-swatch navy"></span><span>${poolCnt} 只等权基准</span></div>
           <div class="perf-kpi-val num navy">${fmtPct(eqVal)}</div>
         </div>
         <div class="perf-kpi-box">
@@ -1168,8 +1240,8 @@
 
       <div class="perf-stats-grid">
         <div class="perf-stat">
-          <div class="perf-stat-label">跑赢沪深 300</div>
-          <div class="perf-stat-val num up">${fmtPct(alphaHs)}</div>
+          <div class="perf-stat-label">${xirrVal != null ? "年化 XIRR / 超300" : "跑赢沪深 300"}</div>
+          <div class="perf-stat-val num up">${xirrVal != null ? `${fmtPct(xirrVal)} · ${fmtPct(alphaHs)}` : fmtPct(alphaHs)}</div>
         </div>
         <div class="perf-stat">
           <div class="perf-stat-label">最大回撤对比</div>
@@ -1180,14 +1252,14 @@
           <div class="perf-stat-val num">${Number(s.avg_daily_invest || 0).toFixed(0)} 元/天</div>
         </div>
         <div class="perf-stat">
-          <div class="perf-stat-label">高切低轮动</div>
+          <div class="perf-stat-label">高切低 / 抽弹药</div>
           <div class="perf-stat-val num">${s.rebalance_count || 0} 次</div>
         </div>
       </div>
 
       <div class="bucket-strip num">
         <span>3 年发车节奏分布：</span>
-        <span>0只观望 <strong>${buckets["0"] || 0}</strong>天 · 买1只 <strong>${buckets["1"] || 0}</strong>天 · 买2只 <strong>${buckets["2"] || 0}</strong>天 · 买3只 <strong>${buckets["3"] || 0}</strong>天</span>
+        <span>0元观望 <strong>${buckets["0"] || 0}</strong>天${piggyDays > 0 ? ` · 存短债 <strong>${piggyDays}</strong>天` : ""} · 买1只 <strong>${buckets["1"] || 0}</strong>天 · 买2只 <strong>${buckets["2"] || 0}</strong>天 · 买3只 <strong>${buckets["3"] || 0}</strong>天</span>
       </div>
 
       <div class="card-watermark">

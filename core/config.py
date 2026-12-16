@@ -45,5 +45,10 @@ def primary_funds(pool: Dict[str, Any]) -> list:
         p["track_name"] = track["track_name"]
         p["asset_class"] = track["asset_class"]
         p["index_thscode"] = track.get("index_thscode")
+        for opt_key in ("buy_bias_override", "strong_bias_override", "rebalance_bias_override"):
+            if opt_key in track and track[opt_key] is not None:
+                p[opt_key] = track[opt_key]
+        if track.get("backups"):
+            p["backups"] = [dict(b) for b in track["backups"]]
         result.append(p)
     return result

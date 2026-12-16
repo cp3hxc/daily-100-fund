@@ -13,6 +13,7 @@ from core.broker_ths import (
     fetch_subaccount_holdings,
     preflight_sell_check,
     refresh_pending_order_statuses,
+    resolve_buy_orders_with_backups,
     submit_live_buys,
     submit_live_sells,
 )
@@ -131,11 +132,14 @@ def run_trade_pipeline(
 
         navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
         pe5ys = {f["thscode"]: store.load_pe5y_series(f["thscode"]) for f in funds}
+        bench_code = pool["benchmark_primary"]["thscode"]
+        bench_dates = sorted(navs.get(bench_code, {}).keys())
         common_dates = sorted(set.intersection(*(set(navs[f["thscode"]].keys()) for f in funds)))
-        if not common_dates:
+        ref_dates = bench_dates or common_dates
+        if not ref_dates:
             raise RuntimeError("本地净值缓存为空，请先执行 python3 workflows/cli.py init")
 
-        eval_date = today_str if today_str in common_dates else common_dates[-1]
+        eval_date = today_str if today_str in ref_dates else ref_dates[-1]
 
         # Intraday index snapshot (14:15 real-time context for equity tracks)
         idx_codes = [f["index_thscode"] for f in funds if f.get("index_thscode")]
@@ -211,8 +215,8 @@ def run_trade_pipeline(
         last_gap = {}
         for f in funds:
             last_d = last_rebal_map.get(f["code"])
-            if last_d and last_d in common_dates:
-                last_gap[f["thscode"]] = max(0, common_dates.index(eval_date) - common_dates.index(last_d))
+            if last_d and last_d in ref_dates:
+                last_gap[f["thscode"]] = max(0, ref_dates.index(eval_date) - ref_dates.index(last_d))
             else:
                 last_gap[f["thscode"]] = 999
 
@@ -224,11 +228,14 @@ def run_trade_pipeline(
             intraday_pct = None
             if idx_c and idx_c in snapshots:
                 intraday_pct = snapshots[idx_c].get("price_change_ratio_pct")
+            f_dates = sorted(navs[c].keys())
+            f_eligible_dates = [d for d in f_dates if d <= eval_date]
+            f_target_date = f_eligible_dates[-1] if f_eligible_dates else eval_date
             metrics_by_code[c] = compute_fund_metrics(
                 navs[c],
                 pe5ys[c],
-                common_dates,
-                eval_date,
+                f_dates,
+                f_target_date,
                 ma_window=ma_window,
                 intraday_pct=intraday_pct,
                 use_pe5y=bool(f.get("has_pe5y", True)),
@@ -242,21 +249,35 @@ def run_trade_pipeline(
         min_reb_val = float(strategy_cfg.get("rebalance_min_holding_val", 1000.0))
         trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
         cooldown_days = int(strategy_cfg.get("rebalance_cooldown_days", 15))
+        gold_rebal = bool(strategy_cfg.get("enable_gold_rebalance", False))
+        piggy_reload = bool(strategy_cfg.get("enable_piggybank_reload", False))
+        piggy_min_val = float(strategy_cfg.get("piggybank_reload_min_val", 200.0))
+        piggy_cool = int(strategy_cfg.get("piggybank_reload_cooldown_days", 5))
+        piggy_ratio = float(strategy_cfg.get("piggybank_reload_ratio", 0.25))
 
         fallback_lots = store.confirmed_buy_lots_by_code(navs)
         eligible_sell_val: Dict[str, float] = {}
         expected_sell_fee_rates: Dict[str, float] = {}
         for f in funds:
-            if f["asset_class"] != "equity":
-                continue
+            cls = f["asset_class"]
             c = f["thscode"]
             val = holdings_val.get(c, 0.0)
-            if val < min_reb_val or last_gap.get(c, 999) < cooldown_days or not subaccount_id:
+            if not subaccount_id:
+                continue
+            if cls == "equity" or (cls == "gold" and gold_rebal):
+                if val < min_reb_val or last_gap.get(c, 999) < cooldown_days:
+                    continue
+                target_sell = round(val * trim_ratio, 2)
+            elif cls == "short_bond" and piggy_reload:
+                if val < piggy_min_val or last_gap.get(c, 999) < piggy_cool:
+                    continue
+                target_sell = round(val * piggy_ratio, 2)
+            else:
                 continue
             try:
                 pf_sell = preflight_sell_check(
                     fund_code=f["code"],
-                    target_amount=round(val * trim_ratio, 2),
+                    target_amount=target_sell,
                     subaccount_id=subaccount_id,
                     redeem_tiers=tiers_by_code.get(c),
                     min_hold_days=min_hold_days,
@@ -272,7 +293,7 @@ def run_trade_pipeline(
         pending_rebal_cash = store.available_settled_rebalance_cash(
             as_of_date=today_str,
             settle_days_by_code=settle_days_by_code,
-            trading_dates=common_dates,
+            trading_dates=ref_dates,
         )
 
         decision = evaluate_day(
@@ -321,9 +342,23 @@ def run_trade_pipeline(
                 raise
 
         all_buys = decision["buys"] + decision["rebalance_buys"]
+        quota_fallback_notes: List[Dict[str, Any]] = []
         if all_buys:
             try:
-                order_results = submit_live_buys(all_buys, subaccount_id=subaccount_id, dry_run=effective_dry_run)
+                try:
+                    resolved_buys, quota_fallback_notes = resolve_buy_orders_with_backups(
+                        all_buys,
+                        pool=pool,
+                        unit_amount=float(strategy_cfg.get("unit_amount", 100.0)),
+                    )
+                except BrokerError:
+                    if effective_dry_run:
+                        resolved_buys, quota_fallback_notes = all_buys, []
+                    else:
+                        raise
+                if quota_fallback_notes:
+                    decision["quota_fallback_notes"] = quota_fallback_notes
+                order_results = submit_live_buys(resolved_buys, subaccount_id=subaccount_id, dry_run=effective_dry_run)
                 for res in order_results:
                     if not effective_dry_run:
                         store.record_order(

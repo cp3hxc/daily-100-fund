@@ -29,10 +29,14 @@ def _format_brief_markdown(res: dict) -> tuple:
         "",
     ]
     if buys:
-        lines.append("### 候选买入（每只 100 元）")
+        total_amt = sum(float(b.get("amount", 100)) for b in buys)
+        lines.append(f"### 候选买入（当日合计 {int(total_amt)} 元，封顶 300 元）")
         for b in buys:
+            amt = int(float(b.get("amount", 100)))
+            mult = float(b.get("multiplier", 1.0))
+            tag = "存钱罐" if b.get("is_piggybank") else (f"{mult:g}x" if mult > 1.0 else "1x")
             lines.append(
-                f"- **{b.get('track_name', '')}** `{b.get('code', '')}`（{b.get('name', '')}）— {b.get('reason', '')}"
+                f"- **{b.get('track_name', '')}** `{b.get('code', '')}`（{b.get('name', '')}）`+{amt}元 [{tag}]` — {b.get('reason', '')}"
             )
     else:
         lines.append("- 今日全线偏贵或不符合买入条件，建议 0 元观望管住手。")

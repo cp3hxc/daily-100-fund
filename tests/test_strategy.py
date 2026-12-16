@@ -7,7 +7,12 @@ from pathlib import Path
 from unittest import mock
 
 from core.benchmark import append_live_benchmark_point, run_or_load_backtest
-from core.broker_ths import _parse_holding_item, preflight_sell_check
+from core.broker_ths import (
+    BrokerError,
+    _parse_holding_item,
+    preflight_sell_check,
+    resolve_buy_orders_with_backups,
+)
 from core.config import load_pool, load_strategy, primary_funds
 from core.fees import calc_fifo_redemption, parse_broker_hold_lots, parse_broker_step_rates
 from core.dashboard_builder import (
@@ -39,7 +44,8 @@ class StrategyAndCacheTests(unittest.TestCase):
             }
         return out
 
-    def test_buys_up_to_3_funds_when_deep_cheap_and_low_defense(self):
+    def test_buys_respect_300_cap_and_multipliers(self):
+        # Case 1: Deep cheap kc50 (-9% -> 2.0x = 200) + cheap cyb (PE 30% -> 1.5x truncated to 100 under 300 cap)
         m = self._base_metrics(pe=65.0, bias=0.5)
         m["011614.OF"]["bias60_pct"] = -9.0
         m["110026.OF"]["pe5y"] = 30.0
@@ -52,32 +58,71 @@ class StrategyAndCacheTests(unittest.TestCase):
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
-        self.assertEqual(dec["daily_buy_count"], 3)
+        self.assertEqual(dec["daily_buy_count"], 2)
         self.assertEqual(dec["daily_new_cash"], 300.0)
-        codes = [b["code"] for b in dec["buys"]]
-        self.assertIn("011614", codes)
-        self.assertIn("110026", codes)
+        by_code = {b["code"]: b for b in dec["buys"]}
+        self.assertEqual(by_code["011614"]["amount"], 200.0)
+        self.assertEqual(by_code["011614"]["multiplier"], 2.0)
+        self.assertEqual(by_code["110026"]["amount"], 100.0)
 
-    def test_skips_when_all_assets_expensive_or_chasing(self):
-        m = self._base_metrics(pe=78.0, bias=6.5)
-        dec = evaluate_day(
+        # Case 2: Mild cheap equity (1.0x=100) + low defense -> buys equity 100 + defense 100 = 200
+        m2 = self._base_metrics(pe=65.0, bias=0.5)
+        m2["110026.OF"]["pe5y"] = 42.0
+        dec2 = evaluate_day(
             trade_date="2026-12-11",
             funds=self.funds,
-            metrics_by_code=m,
-            holdings_value={f["thscode"]: 500.0 for f in self.funds},
+            metrics_by_code=m2,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
             last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
-        self.assertEqual(dec["daily_buy_count"], 0)
-        self.assertEqual(dec["daily_new_cash"], 0.0)
-        self.assertIn("观望", dec["headline"])
+        self.assertEqual(dec2["daily_buy_count"], 2)
+        self.assertEqual(dec2["daily_new_cash"], 200.0)
+        self.assertIn("110026", [b["code"] for b in dec2["buys"]])
+
+    def test_piggybank_save_when_all_expensive_and_skip_when_full(self):
+        m = self._base_metrics(pe=78.0, bias=6.5)
+        # Holdings: equity+defensive high, short_bond = 0 (< 30% cap) -> saves 100 RMB into short_bond piggybank
+        holdings = {f["thscode"]: 500.0 for f in self.funds}
+        holdings["070009.OF"] = 0.0
+        dec_save = evaluate_day(
+            trade_date="2026-12-11",
+            funds=self.funds,
+            metrics_by_code=m,
+            holdings_value=holdings,
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertEqual(dec_save["daily_buy_count"], 1)
+        self.assertEqual(dec_save["daily_new_cash"], 100.0)
+        self.assertEqual(dec_save["buys"][0]["code"], "070009")
+        self.assertTrue(dec_save["buys"][0]["is_piggybank"])
+        self.assertIn("存钱罐", dec_save["headline"])
+
+        # When short_bond already >= 30% weight -> 0 RMB skip
+        holdings_full = {f["thscode"]: 500.0 for f in self.funds}
+        holdings_full["070009.OF"] = 3000.0  # > 30%
+        dec_skip = evaluate_day(
+            trade_date="2026-12-11",
+            funds=self.funds,
+            metrics_by_code=m,
+            holdings_value=holdings_full,
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertEqual(dec_skip["daily_buy_count"], 0)
+        self.assertEqual(dec_skip["daily_new_cash"], 0.0)
+        self.assertIn("观望", dec_skip["headline"])
 
     def test_rebalance_sell_and_cooldown(self):
         m = self._base_metrics(pe=30.0, bias=2.5)
         m["460300.OF"]["pe5y"] = 82.0
         holdings = {f["thscode"]: 1000.0 for f in self.funds}
         holdings["460300.OF"] = 2000.0
+        holdings["070009.OF"] = 0.0
 
         dec_trigger = evaluate_day(
             trade_date="2026-12-11",
@@ -459,7 +504,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             },
         }
         with mock.patch("core.broker_ths._run_cli", return_value=mock_render):
-            pf = preflight_sell_check("110026", target_amount=500.0, subaccount_id="DEMO-SUBACCOUNT-01")
+            pf = preflight_sell_check("110026", target_amount=500.0, subaccount_id="subacct-demo-001")
         self.assertTrue(pf["can_sell"])
         self.assertEqual(pf["eligible_shares"], 200.0)
         self.assertEqual(pf["penalty_protected_shares"], 400.0)
@@ -560,6 +605,113 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(len(dec["valuation_alerts"]), 1)
         self.assertEqual(dec["valuation_alerts"][0]["code"], "110026")
         self.assertEqual(dec["valuation_alerts"][0]["severity"], "WARNING")
+
+    def test_gold_overbought_trim_and_piggybank_reload_and_sp500_overrides(self):
+        # 1) Gold bias60 >= +8% trims 20% with FIFO guard
+        m = self._base_metrics(pe=60.0, bias=0.5)
+        m["002610.OF"]["bias60_pct"] = 9.2
+        holdings = {f["thscode"]: 500.0 for f in self.funds}
+        holdings["002610.OF"] = 1500.0
+        dec_gold = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m,
+            holdings_value=holdings,
+            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            eligible_sell_value={"002610.OF": 1000.0},
+            expected_sell_fee_rates={"002610.OF": 0.001},
+        )
+        self.assertEqual(len(dec_gold["sells"]), 1)
+        self.assertEqual(dec_gold["sells"][0]["code"], "002610")
+        self.assertEqual(dec_gold["sells"][0]["sell_kind"], "gold_rebalance")
+        self.assertEqual(dec_gold["sells"][0]["sell_amount"], 300.0)
+
+        # 2) Short-bond piggybank reloads 25% (100-RMB multiples) when equity enters deep discount (<35%)
+        m_dip = self._base_metrics(pe=65.0, bias=0.5)
+        m_dip["110026.OF"]["pe5y"] = 25.0
+        holdings_p = {f["thscode"]: 500.0 for f in self.funds}
+        holdings_p["070009.OF"] = 1200.0
+        dec_reload = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m_dip,
+            holdings_value=holdings_p,
+            last_rebal_gap_days={f["thscode"]: 10 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            eligible_sell_value={"070009.OF": 1000.0},
+            expected_sell_fee_rates={"070009.OF": 0.0},
+        )
+        reload_sells = [s for s in dec_reload["sells"] if s["code"] == "070009"]
+        self.assertEqual(len(reload_sells), 1)
+        self.assertEqual(reload_sells[0]["sell_kind"], "piggybank_reload")
+        self.assertEqual(reload_sells[0]["sell_amount"], 300.0)
+
+        # 3) S&P500 uses per-fund bias overrides: -1.5% is cheap (< 0%), -5.0% is strong (< -4%) -> 1.5x/2.0x
+        m_sp = self._base_metrics(pe=65.0, bias=0.5)
+        m_sp["050025.OF"]["bias60_pct"] = -1.5
+        dec_sp = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m_sp,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        sp_row = next(r for r in dec_sp["board"] if r["code"] == "050025")
+        self.assertEqual(sp_row["status_label"], "偏便宜")
+        self.assertIn("050025", [b["code"] for b in dec_sp["buys"]])
+
+    def test_qdii_backup_switch_stepdown_and_piggybank_fallback(self):
+        planned = [
+            {
+                "thscode": "050025.OF",
+                "code": "050025",
+                "name": "博时标普500ETF联接A",
+                "track_name": "标普500",
+                "asset_class": "equity",
+                "amount": 150.0,
+                "multiplier": 1.5,
+            }
+        ]
+
+        # Case 1: Primary 050025 blocked, backup 519981 accepts 150 RMB -> seamless backup switch
+        def fake_pf_switch(code, amt):
+            if code == "050025":
+                raise BrokerError("当前基金状态不允许发起该业务")
+            if code == "519981" and amt <= 500.0:
+                return {"fund_code": code, "min_buy": 1.0, "max_buy": 500.0}
+            raise BrokerError("limit")
+
+        res1, notes1 = resolve_buy_orders_with_backups(planned, self.pool, preflight_fn=fake_pf_switch)
+        self.assertEqual(res1[0]["code"], "519981")
+        self.assertEqual(res1[0]["amount"], 150.0)
+        self.assertEqual(notes1[0]["action"], "backup_switch")
+
+        # Case 2: All S&P500 candidates capped at 100 RMB -> step down 150 -> 100
+        def fake_pf_stepdown(code, amt):
+            if code == "519981" and amt <= 100.0:
+                return {"fund_code": code, "min_buy": 1.0, "max_buy": 100.0}
+            raise BrokerError("单日限购 100 元")
+
+        res2, notes2 = resolve_buy_orders_with_backups(planned, self.pool, preflight_fn=fake_pf_stepdown)
+        self.assertEqual(res2[0]["code"], "519981")
+        self.assertEqual(res2[0]["amount"], 100.0)
+        self.assertEqual(notes2[0]["action"], "quota_stepdown")
+
+        # Case 3: Entire S&P500 track suspended -> fallback 100 RMB into short_bond piggybank 070009
+        def fake_pf_fallback(code, amt):
+            if code == "070009":
+                return {"fund_code": code, "min_buy": 100.0, "max_buy": 1e8}
+            raise BrokerError("全线暂停")
+
+        res3, notes3 = resolve_buy_orders_with_backups(planned, self.pool, preflight_fn=fake_pf_fallback)
+        self.assertEqual(res3[0]["code"], "070009")
+        self.assertEqual(res3[0]["amount"], 100.0)
+        self.assertEqual(notes3[0]["action"], "piggybank_fallback")
 
 
 if __name__ == "__main__":

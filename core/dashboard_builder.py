@@ -15,8 +15,15 @@ SHORT_FUND_NAMES = {
     "110026": "易方达创业板",
     "011614": "工银瑞信科创50",
     "012643": "招商中证红利",
+    "050025": "博时标普500",
+    "519981": "长信标普100",
+    "096001": "大成标普500等权",
+    "017641": "摩根标普500",
     "002610": "博时黄金",
     "003376": "广发国开债",
+    "070009": "嘉实超短债",
+    "006662": "易方达安悦超短债",
+    "005992": "光大超短债",
 }
 
 WEEKDAYS_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -90,8 +97,15 @@ INDEX_TRACK_FALLBACK = {
     "110026": "创业板",
     "011614": "科创50",
     "012643": "中证红利",
+    "050025": "标普500",
+    "519981": "标普500",
+    "096001": "标普500",
+    "017641": "标普500",
     "002610": "黄金",
     "003376": "国开债",
+    "070009": "超短债",
+    "006662": "超短债",
+    "005992": "超短债",
 }
 
 
@@ -150,10 +164,14 @@ def _build_calendar_days(
             buy_amount = round(float(dec.get("total_buy_amount") or 0.0), 2)
             blocked_count = len(blocked)
 
+            only_piggy = len(buys) == 1 and bool(buys[0].get("is_piggybank"))
             if sells:
-                action_badge = "止盈"
+                has_non_reload = any(x.get("sell_kind") != "piggybank_reload" for x in sells)
+                action_badge = "止盈" if has_non_reload else "抽弹药"
             elif blocked_count > 0:
                 action_badge = "拦截"
+            elif only_piggy:
+                action_badge = "存短债"
             elif buy_count > 0:
                 action_badge = f"买{buy_count}"
             else:
@@ -438,7 +456,7 @@ def build_and_write_outputs(
     total_assets = round(total_mv + in_transit_amount, 2)
 
     # Compute asset-class allocation combining confirmed holdings and today's in-transit orders
-    alloc_buckets = {"equity": 0.0, "gold": 0.0, "bond": 0.0}
+    alloc_buckets = {"equity": 0.0, "gold": 0.0, "bond": 0.0, "short_bond": 0.0}
     for h in holdings:
         ac = h.get("asset_class", "equity")
         alloc_buckets[ac if ac in alloc_buckets else "equity"] += float(h.get("market_value") or 0.0)
@@ -449,16 +467,23 @@ def build_and_write_outputs(
     equity_amount = round(alloc_buckets["equity"], 2)
     gold_amount = round(alloc_buckets["gold"], 2)
     bond_amount = round(alloc_buckets["bond"], 2)
-    defensive_amount = round(gold_amount + bond_amount, 2)
+    short_bond_amount = round(alloc_buckets["short_bond"], 2)
+    gold_bond_amount = round(gold_amount + bond_amount, 2)
+    defensive_amount = round(gold_amount + bond_amount + short_bond_amount, 2)
     alloc_total = equity_amount + defensive_amount
     allocation = {
         "equity_amount": equity_amount,
         "gold_amount": gold_amount,
         "bond_amount": bond_amount,
+        "short_bond_amount": short_bond_amount,
+        "gold_bond_amount": gold_bond_amount,
         "defensive_amount": defensive_amount,
         "equity_pct": round(equity_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
+        "gold_bond_pct": round(gold_bond_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
+        "short_bond_pct": round(short_bond_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "defensive_pct": round(defensive_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "defensive_target_pct": round(float(strategy_cfg.get("defensive_target_weight", 0.30)) * 100.0, 1),
+        "defensive_max_pct": round(float(strategy_cfg.get("defensive_max_weight", 0.40)) * 100.0, 1),
         "in_transit_orders": in_transit_orders,
     }
 
@@ -523,9 +548,12 @@ def build_and_write_outputs(
     payload = {
         "generated_at": generated_at,
         "mode": mode,
+        "strategy_version": str(strategy_cfg.get("version", "2.0")),
+        "pool_count": len(funds),
         "rules_summary": strategy_cfg.get("plain_summary", ""),
         "unit_amount": strategy_cfg.get("unit_amount", 100.0),
         "max_daily_funds": strategy_cfg.get("max_daily_funds", 3),
+        "max_daily_budget": strategy_cfg.get("max_daily_budget", 300.0),
         "market_pulse": market_pulse,
         "allocation": allocation,
         "discipline": discipline,

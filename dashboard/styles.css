@@ -578,6 +578,11 @@ body.shot-mode .card.is-focused {
   color: var(--amber);
 }
 
+.poster-plain-tag.is-piggy {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0F766E;
+}
+
 .poster-amt {
   padding: 6px 14px;
   border-radius: 999px;
@@ -781,6 +786,11 @@ body.shot-mode .card.is-focused {
   height: 100%;
 }
 
+.alloc-seg-piggy {
+  background: #0F766E;
+  height: 100%;
+}
+
 .alloc-target-line {
   position: absolute;
   top: 0;
@@ -971,6 +981,7 @@ body.shot-mode .card.is-focused {
 .radar-tag.cheap { background: var(--teal-soft); color: var(--teal); }
 .radar-tag.fair { background: var(--surface-soft); color: var(--ink-2); }
 .radar-tag.high { background: var(--amber-soft); color: var(--amber); }
+.radar-tag.piggy { background: rgba(15, 118, 110, 0.12); color: #0F766E; }
 
 .radar-bar {
   min-width: 0;
@@ -1066,6 +1077,12 @@ body.shot-mode .card.is-focused {
   background: var(--teal);
   border-color: var(--teal);
   color: #FFFFFF;
+}
+
+.action-pill.is-piggy {
+  background: rgba(15, 118, 110, 0.12);
+  border-color: rgba(15, 118, 110, 0.35);
+  color: #0F766E;
 }
 
 /* 窄幅下保持紧凑单行 3 列排布 */
@@ -2487,20 +2504,4 @@ body.compact-card .cal-act-badge {
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
-}
-
-.studio-btn-cta {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
-  background: #DB2142;
-  color: #FFFFFF;
-  border-color: #DB2142;
-  font-weight: 600;
-}
-
-.studio-btn-cta:hover {
-  background: #B81936;
-  border-color: #B81936;
-  color: #FFFFFF;
 }

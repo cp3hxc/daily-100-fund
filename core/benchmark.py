@@ -23,6 +23,36 @@ def _max_drawdown_pct(series: List[Dict[str, Any]], key: str) -> float:
     return round(mdd, 2)
 
 
+def _xirr_pct(cashflows: List[tuple]) -> float:
+    """Compute annualized XIRR (%) from (datetime, cashflow) pairs (invest<0, final_val>0)."""
+    if not cashflows or len(cashflows) < 2:
+        return 0.0
+    d0 = cashflows[0][0]
+    days = [(dt - d0).days / 365.0 for dt, _ in cashflows]
+    amts = [a for _, a in cashflows]
+    if all(a >= 0 for a in amts) or all(a <= 0 for a in amts):
+        return 0.0
+
+    def npv(rate: float) -> float:
+        return sum(a / ((1.0 + rate) ** t) for a, t in zip(amts, days))
+
+    lo, hi = -0.95, 5.0
+    f_lo = npv(lo)
+    f_hi = npv(hi)
+    if f_lo * f_hi > 0:
+        return 0.0
+    for _ in range(80):
+        mid = (lo + hi) / 2.0
+        f_mid = npv(mid)
+        if abs(f_mid) < 1e-6:
+            return round(mid * 100.0, 2)
+        if f_lo * f_mid <= 0:
+            hi, f_hi = mid, f_mid
+        else:
+            lo, f_lo = mid, f_mid
+    return round(((lo + hi) / 2.0) * 100.0, 2)
+
+
 def run_or_load_backtest(
     store: Store,
     pool: Dict[str, Any],
@@ -81,7 +111,11 @@ def run_or_load_backtest(
     b_eq_cost = 0.0
 
     day_buckets = {"0": 0, "1": 0, "2": 0, "3": 0}
+    piggybank_days = 0
     rebal_count = 0
+    gold_rebal_count = 0
+    piggy_reload_count = 0
+    cashflows = []
     series = []
 
     for i, d in enumerate(bt_dates):
@@ -148,8 +182,14 @@ def run_or_load_backtest(
             pending_by_day[settle_idx] = pending_by_day.get(settle_idx, 0.0) + res["net_amount"]
             last_rebal_idx[c] = i
             rebal_count += 1
+            if s.get("asset_class") == "gold":
+                gold_rebal_count += 1
+            elif s.get("asset_class") == "short_bond":
+                piggy_reload_count += 1
 
         # Process buys (daily budget + settled rebalance rotation)
+        if any(b.get("is_piggybank") for b in dec["buys"]):
+            piggybank_days += 1
         for b in dec["buys"]:
             c = b["thscode"]
             lots[c].append({"buy_date": d, "shares": b["amount"] / navs[c][d]})
@@ -164,6 +204,7 @@ def run_or_load_backtest(
         day_buckets[str(min(3, int(dec["daily_buy_count"])))] += 1
 
         if daily_new > 0:
+            cashflows.append((datetime.strptime(d, "%Y-%m-%d"), -daily_new))
             b_hs300_cost += daily_new
             b_hs300_shares += daily_new / navs[bench_code][d]
             b_eq_cost += daily_new
@@ -198,14 +239,22 @@ def run_or_load_backtest(
         )
 
     last = series[-1] if series else {}
+    strat_mdd = _max_drawdown_pct(series, "strategy_ret") if series else 0.0
+    if bt_dates and last:
+        cashflows.append((datetime.strptime(bt_dates[-1], "%Y-%m-%d"), float(last.get("strategy_val", 0.0))))
+    strat_xirr = _xirr_pct(cashflows)
+    calmar = round(strat_xirr / abs(strat_mdd), 2) if strat_mdd < 0 else 0.0
     summary = {
         "start_date": bt_dates[0] if bt_dates else "",
         "end_date": bt_dates[-1] if bt_dates else "",
         "trading_days": len(bt_dates),
+        "pool_count": len(funds),
         "total_invested": last.get("invested", 0.0),
         "strategy_value": last.get("strategy_val", 0.0),
         "strategy_return_pct": last.get("strategy_ret", 0.0),
-        "strategy_mdd_pct": _max_drawdown_pct(series, "strategy_ret") if series else 0.0,
+        "strategy_xirr_pct": strat_xirr,
+        "strategy_mdd_pct": strat_mdd,
+        "calmar_ratio": calmar,
         "hs300_value": last.get("hs300_val", 0.0),
         "hs300_return_pct": last.get("hs300_ret", 0.0),
         "hs300_mdd_pct": _max_drawdown_pct(series, "hs300_ret") if series else 0.0,
@@ -215,7 +264,10 @@ def run_or_load_backtest(
         "alpha_vs_hs300_pct": round(last.get("strategy_ret", 0.0) - last.get("hs300_ret", 0.0), 2),
         "avg_daily_invest": round(last.get("invested", 0.0) / max(1, len(bt_dates)), 1),
         "day_buckets": day_buckets,
+        "piggybank_days": piggybank_days,
         "rebalance_count": rebal_count,
+        "gold_rebalance_count": gold_rebal_count,
+        "piggybank_reload_count": piggy_reload_count,
         "total_redeem_fees": round(total_redeem_fees, 2),
     }
     store.save_backtest_cache(cfg_h, latest_date, summary, series)
