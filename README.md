@@ -90,6 +90,12 @@ GitHub 上很多 AI 炒股项目装几十个包、让几个大模型互相吵架
 
 ## 10 秒上手
 
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="daily-100-fund 12 秒快速演示：零依赖演练到 8 卡看板" width="100%" />
+  <br />
+  <em>▲ 12 秒看完全流程：零依赖环境自检 → 演练决策 → 8 卡实时看板</em>
+</p>
+
 ### 方式一：一句话让 AI Agent 帮你自动装（WorkBuddy / 豆包桌面端 / Claude Code / Cursor / OpenClaw）
 
 不想敲命令行？直接把下面这段话复制发给你的 Agent（内置保姆级 [`SKILL.md`](SKILL.md) 引导，Windows / macOS 通用）：

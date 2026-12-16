@@ -90,6 +90,12 @@ Every trading day at `14:15`, each picked fund gets **100 CNY**, buying **0–3 
 
 ## 10-Second Quickstart
 
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="daily-100-fund 12-second demo: zero-dependency dry-run to 8-card dashboard" width="100%" />
+  <br />
+  <em>▲ 12-second walkthrough: zero-dependency doctor check → safe dry-run → 8-card dashboard</em>
+</p>
+
 ### Option 1: One-Prompt Setup via Your AI Agent (Claude Code / Cursor / WorkBuddy / Doubao / OpenClaw)
 
 Skip the terminal — paste this prompt directly to your agent (guided by the bundled [`SKILL.md`](SKILL.md), works on Windows & macOS):
