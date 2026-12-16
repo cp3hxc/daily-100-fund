@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from core.config import DATA_DIR, primary_funds
 from core.store import Store
+from core.strategy import _valuation_label, compute_fund_metrics
 
 SHORT_FUND_NAMES = {
     "460300": "华泰柏瑞沪深300",
@@ -47,6 +48,136 @@ def _weekday_cn(date_str: str) -> str:
         return WEEKDAYS_CN[dt.weekday()]
     except ValueError:
         return WEEKDAYS_CN[datetime.now().weekday()]
+
+
+def _reconcile_current_pool_board(
+    store: Store,
+    pool: Dict[str, Any],
+    strategy_cfg: Dict[str, Any],
+    latest_decision: Optional[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Ensure the displayed valuation radar always reflects the active pool.json assets (e.g. V2.0 9 assets).
+
+    If latest_decision was recorded under an earlier pool (such as V1.0 8-fund pool before upgrading),
+    preserve today's real trade actions & intraday flags by fund code while computing fresh valuation
+    metrics for all active pool funds from local SQLite NAV/PE caches.
+    """
+    funds = primary_funds(pool)
+    existing_board = list((latest_decision or {}).get("board") or [])
+    active_codes = [str(f["code"]) for f in funds]
+    existing_codes = [str(r.get("code") or "") for r in existing_board]
+
+    if existing_board and existing_codes == active_codes:
+        return existing_board
+
+    old_by_code = {str(r.get("code") or ""): r for r in existing_board if r.get("code")}
+    buys_by_code: Dict[str, Dict[str, Any]] = {}
+    for b in list((latest_decision or {}).get("buys") or []) + list((latest_decision or {}).get("rebalance_buys") or []):
+        if b.get("code"):
+            buys_by_code[str(b["code"])] = b
+    sells_by_code = {
+        str(s["code"]): s
+        for s in ((latest_decision or {}).get("sells") or [])
+        if s.get("code")
+    }
+
+    navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
+    pe5ys = {f["thscode"]: store.load_pe5y_series(f["thscode"]) for f in funds}
+    bench_code = (pool.get("benchmark_primary") or {}).get("thscode", "")
+    bench_dates = sorted(navs.get(bench_code, {}).keys())
+    eval_date = (latest_decision or {}).get("eval_data_date") or (
+        bench_dates[-1] if bench_dates else (latest_decision or {}).get("trade_date") or datetime.now().strftime("%Y-%m-%d")
+    )
+    ma_window = int(strategy_cfg.get("ma_window", 60))
+    jump_alert = float(strategy_cfg.get("pe5y_jump_alert_pct", 15.0))
+
+    rebuilt: List[Dict[str, Any]] = []
+    for f in funds:
+        code = str(f["code"])
+        thscode = f["thscode"]
+        old_row = old_by_code.get(code)
+        f_dates = sorted(navs.get(thscode, {}).keys())
+        f_eligible = [d for d in f_dates if d <= eval_date]
+        f_target = f_eligible[-1] if f_eligible else (f_dates[-1] if f_dates else eval_date)
+
+        if f_dates and f_target in navs[thscode]:
+            intraday_pct = old_row.get("intraday_pct") if old_row else None
+            m = compute_fund_metrics(
+                navs[thscode],
+                pe5ys.get(thscode, {}),
+                f_dates,
+                f_target,
+                ma_window=ma_window,
+                intraday_pct=intraday_pct,
+                use_pe5y=bool(f.get("has_pe5y", True)),
+                pe5y_jump_alert=jump_alert,
+            )
+            status_label = _valuation_label(
+                f["asset_class"],
+                m["pe5y"],
+                m["bias60_pct"],
+                strategy_cfg,
+                use_pe5y=bool(f.get("has_pe5y", True)),
+                fund=f,
+            )
+        elif old_row:
+            m = {
+                "nav": old_row.get("nav"),
+                "pe5y": old_row.get("pe5y"),
+                "bias60_pct": old_row.get("bias60_pct", 0.0),
+                "intraday_pct": old_row.get("intraday_pct"),
+                "pe5y_jump_alert": old_row.get("pe5y_jump_alert", False),
+            }
+            status_label = old_row.get("status_label", "合理")
+        else:
+            m = {"nav": None, "pe5y": None, "bias60_pct": 0.0, "intraday_pct": None, "pe5y_jump_alert": False}
+            status_label = "存钱罐" if f["asset_class"] == "short_bond" else "合理"
+
+        buy_item = buys_by_code.get(code)
+        sell_item = sells_by_code.get(code)
+        if old_row and old_row.get("today_action"):
+            today_action = old_row["today_action"]
+            buy_amount = old_row.get("buy_amount")
+            multiplier = old_row.get("multiplier")
+            intraday_blocked = bool(old_row.get("intraday_blocked"))
+        elif buy_item:
+            amt = float(buy_item.get("amount", 100.0))
+            mult = float(buy_item.get("multiplier", 1.0))
+            today_action = f"存入 {amt:.0f}元" if buy_item.get("is_piggybank") else f"买入 {amt:.0f}元"
+            buy_amount = amt
+            multiplier = mult
+            intraday_blocked = False
+        elif sell_item:
+            today_action = "抽弹药" if sell_item.get("sell_kind") == "piggybank_reload" else "减仓20%"
+            buy_amount = None
+            multiplier = None
+            intraday_blocked = False
+        else:
+            today_action = "观望"
+            buy_amount = None
+            multiplier = None
+            intraday_blocked = False
+
+        rebuilt.append(
+            {
+                "thscode": thscode,
+                "code": code,
+                "name": f["name"],
+                "track_name": f["track_name"],
+                "asset_class": f["asset_class"],
+                "nav": m.get("nav"),
+                "pe5y": m.get("pe5y"),
+                "bias60_pct": m.get("bias60_pct"),
+                "intraday_pct": m.get("intraday_pct"),
+                "intraday_blocked": intraday_blocked,
+                "pe5y_jump_alert": bool(m.get("pe5y_jump_alert")),
+                "status_label": status_label,
+                "today_action": today_action,
+                "buy_amount": buy_amount,
+                "multiplier": multiplier,
+            }
+        )
+    return rebuilt
 
 
 def _compute_market_pulse(board: List[Dict[str, Any]], date_str: str) -> Dict[str, Any]:
@@ -529,7 +660,10 @@ def build_and_write_outputs(
     bt_summary = backtest_data.get("summary") or {}
     bt_series = backtest_data.get("series") or []
 
-    board = (latest_decision or {}).get("board") or []
+    board = _reconcile_current_pool_board(store, pool, strategy_cfg, latest_decision)
+    if latest_decision is not None:
+        latest_decision = dict(latest_decision)
+        latest_decision["board"] = board
     market_pulse = _compute_market_pulse(board, (latest_decision or {}).get("trade_date") or today_str)
     returns_summary = _compute_returns_summary(live_curve, holdings, total_profit, live_ret_pct)
     returns_summary["calendar_days"] = _build_calendar_days(

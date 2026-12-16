@@ -560,24 +560,49 @@
     const bias = Number(row.bias60_pct || 0);
     let dotPct = 50;
     let ticksHtml = "";
+    let trackCls = isDefensive ? "is-defensive" : "";
 
     if (isShortBond) {
       dotPct = 50;
-      ticksHtml = `<span class="thermo-tick" style="left:50%" title="稳健弹药库"></span>`;
+      trackCls = "is-piggy";
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="稳健存钱罐 · 全贵存100 / 深跌抽25%弹药"></span>`;
     } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
       const pe = Number(row.pe5y);
       dotPct = Math.max(3, Math.min(97, pe));
       ticksHtml = `
-        <span class="thermo-tick" style="left:35%" title="35% 很便宜"></span>
-        <span class="thermo-tick" style="left:50%" title="50% 低估线"></span>
-        <span class="thermo-tick" style="left:75%" title="75% 偏贵线"></span>
+        <span class="thermo-tick" style="left:20%" title="20% 深度低估 (2x)"></span>
+        <span class="thermo-tick" style="left:35%" title="35% 中度低估 (1.5x)"></span>
+        <span class="thermo-tick" style="left:50%" title="50% 低估起买线 (1x)"></span>
+        <span class="thermo-tick" style="left:75%" title="75% 偏贵止盈线"></span>
       `;
     } else if (!isDefensive && row.track_name === "标普500") {
+      // Scale [-10%, +10%]: -4% -> 30%, 0% -> 50%, +8% -> 90%
       dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
-      ticksHtml = `<span class="thermo-tick" style="left:50%" title="0% 60日均线低估线"></span>`;
+      ticksHtml = `
+        <span class="thermo-tick" style="left:30%" title="-4% 标普深度低估 (1.5x)"></span>
+        <span class="thermo-tick" style="left:50%" title="0% 标普60日均线低估起买"></span>
+        <span class="thermo-tick" style="left:90%" title="+8% 标普偏贵止盈线"></span>
+      `;
+    } else if (!isDefensive) {
+      // STAR 50 / MA60 equity scale [-12%, +12%]: -10% -> 8.3%, -6% -> 25%, -3% -> 37.5%, +10% -> 91.7%
+      dotPct = Math.max(4, Math.min(96, ((bias + 12) / 24) * 100));
+      ticksHtml = `
+        <span class="thermo-tick" style="left:25%" title="-6% 深度低估 (1.5x)"></span>
+        <span class="thermo-tick" style="left:37.5%" title="-3% 低估起买线"></span>
+        <span class="thermo-tick" style="left:50%" title="0% 60日均线"></span>
+        <span class="thermo-tick" style="left:91.7%" title="+10% 偏贵止盈线"></span>
+      `;
+    } else if (row.asset_class === "gold") {
+      // Gold scale [-8%, +12%]: 0% -> 40%, +8% -> 80%
+      dotPct = Math.max(4, Math.min(96, ((bias + 8) / 20) * 100));
+      ticksHtml = `
+        <span class="thermo-tick" style="left:40%" title="0% 60日均线"></span>
+        <span class="thermo-tick" style="left:80%" title="+8% 黄金超涨止盈线"></span>
+      `;
     } else {
-      dotPct = Math.max(4, Math.min(96, ((bias + 12) / 18) * 100));
-      ticksHtml = `<span class="thermo-tick" style="left:66.7%" title="0% 60日均线"></span>`;
+      // Policy bond scale [-4%, +4%]: 0% -> 50%
+      dotPct = Math.max(4, Math.min(96, ((bias + 4) / 8) * 100));
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="0% 60日均线 · 防守底仓"></span>`;
     }
 
     const st = radarShortStatus(row.status_label);
@@ -605,11 +630,20 @@
       pillTxt = "急拉跳过";
     }
     const rowCls = isPiggySave ? "is-piggy" : isBuy ? "is-buy" : isSell ? "is-sell" : isBlocked ? "is-blocked" : "";
-    const metricTxt = isShortBond
-      ? `弹药库 · 60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(2)}%`
-      : !isDefensive && row.pe5y !== null && row.pe5y !== undefined
-      ? `PE分位 ${Number(row.pe5y).toFixed(1)}%`
-      : `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}%`;
+    let metricTxt = "";
+    if (isShortBond) {
+      metricTxt = `全贵存100 · 深跌抽25%`;
+    } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
+      metricTxt = `PE分位 ${Number(row.pe5y).toFixed(1)}% · <50%低估`;
+    } else if (!isDefensive && row.track_name === "标普500") {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤0%低估`;
+    } else if (!isDefensive) {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤-3%低估`;
+    } else if (row.asset_class === "gold") {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≥+8%止盈`;
+    } else {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · 防守底仓`;
+    }
     const jumpHtml = row.pe5y_jump_alert
       ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
       : "";
@@ -626,7 +660,7 @@
         </div>
 
         <div class="radar-bar">
-          <div class="thermo-track ${isDefensive ? "is-defensive" : ""}">
+          <div class="thermo-track ${trackCls}">
             ${ticksHtml}
             <div class="thermo-dot" style="left:${dotPct.toFixed(1)}%"></div>
           </div>
