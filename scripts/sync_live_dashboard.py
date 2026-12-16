@@ -26,6 +26,8 @@ ALLOWED_TOP_KEYS = {
     "max_daily_funds",
     "market_pulse",
     "allocation",
+    "discipline",
+    "risk_summary",
     "returns_summary",
     "kpis",
     "latest_decision",

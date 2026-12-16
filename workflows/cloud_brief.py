@@ -19,6 +19,8 @@ def _format_brief_markdown(res: dict) -> tuple:
     decision = res.get("decision") or {}
     headline = decision.get("headline") or "今日暂无可执行信号"
     buys = decision.get("buys") or []
+    blocked = decision.get("intraday_blocked") or []
+    alerts = decision.get("valuation_alerts") or []
 
     lines = [
         f"## daily-100-fund 估值日报（{trade_date} · 纯演练参考）",
@@ -34,6 +36,18 @@ def _format_brief_markdown(res: dict) -> tuple:
             )
     else:
         lines.append("- 今日全线偏贵或不符合买入条件，建议 0 元观望管住手。")
+
+    if blocked or alerts:
+        lines.append("")
+        lines.append("### 14:15 风控提醒")
+        for item in blocked:
+            lines.append(
+                f"- 🛡️ **{item.get('track_name', item.get('code', ''))}** 盘中 {item.get('intraday_pct', '')}%，已自动拦截防追高"
+            )
+        for item in alerts:
+            lines.append(
+                f"- ⚠️ **{item.get('track_name', item.get('code', ''))}** {item.get('message', '近5年PE分位单日大幅跳变')}"
+            )
 
     lines.extend(
         [

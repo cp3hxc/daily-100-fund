@@ -34,7 +34,7 @@
     <img src="docs/assets/dashboard-overview.png" alt="daily-100-fund Live Public Dashboard" width="100%" />
   </a>
   <br />
-  <em>▲ Click to open the live dashboard (supports desktop / 680px / 460px / clean single-card capture modes)</em>
+  <em>▲ Click to open Live Dashboard v2.0 (warm light paper theme · Workbench / Public view toggle, 14:15 risk strip, P&L + action calendar, and clean single-card capture)</em>
 </p>
 
 ---
@@ -56,14 +56,14 @@ Tracks **8 low-fee China A-share Class-A mutual funds** (6 broad equities: CSI 3
 
 Every trading day at `14:15`, each picked fund gets **100 CNY**, buying **0–3 funds (0–300 CNY)** total:
 
-1. **Buy cheap equities (up to 2 funds)**: pick the cheapest undervalued equity fund with no short-term chase; if #2 is deeply undervalued too, buy both (pause any fund at `>= 25%` portfolio weight).
+1. **Buy cheap equities (up to 2 funds)**: pick the cheapest undervalued equity fund with no short-term chase; if #2 is deeply undervalued too, buy both (pause any fund at `>= 25%` portfolio weight). Built-in **intraday anti-chase guards**: blocks buys surging `> +2%` intraday, boosts dips `<= -1.5%`, and flags single-day 5Y PE jumps `> 15%`.
 2. **Keep 30% in Gold & Bonds (up to 1 fund)**: if Gold + Bonds are below 30% (or no equity qualifies), add the cheaper defensive fund. **If everything is expensive, buy 0 CNY.**
-3. **Trim winners & rotate (take profit = rebalance)**: when an equity fund becomes expensive or overweight after a 15-trading-day cooldown, redeem `20%` and rotate into cheaper tracks.
+3. **Trim winners & rotate (take profit = rebalance)**: when an equity fund becomes expensive or overweight after a 15-trading-day cooldown, redeem `20%` with a **FIFO `>= 7`-day penalty-free guard** (avoiding 1.5% short-term fees) and rotate into cheaper tracks.
 
 <details>
 <summary>Exact thresholds & more dashboard cards (PE percentile / 60-day MA / daily poster)</summary>
 
-- **Exact parameters** (see [`config/strategy.json`](config/strategy.json)): equities buy at 5Y PE percentile `< 50%` (deep cheap `< 35%` triggers #2), STAR 50 uses 60-day MA deviation `<= -3%`; trim at `PE percentile >= 75%` or weight `> 25%`.
+- **Exact parameters** (see [`config/strategy.json`](config/strategy.json)): equities buy at 5Y PE percentile `< 50%` (deep cheap `< 35%` triggers #2), STAR 50 uses 60-day MA deviation `<= -3%`; intraday anti-chase `max_intraday_buy_pct: 2.0%`, dip priority `intraday_dip_bonus_pct: -1.5%`, valuation jump alert `pe5y_jump_alert_pct: 15.0%`; trim at `PE percentile >= 75%` or weight `> 25%` (guarded by FIFO `>= 7`-day penalty-free shares and `>= 100 CNY` minimum sell).
 
 <table>
   <tr>

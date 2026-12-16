@@ -10,12 +10,27 @@
     "003376": "广发国开债",
   };
 
+  const INDEX_TRACK_NAMES = {
+    "460300": "沪深300",
+    "001052": "中证500",
+    "011860": "中证1000",
+    "110026": "创业板",
+    "011614": "科创50",
+    "012643": "中证红利",
+    "002610": "黄金",
+    "003376": "国开债",
+  };
+
+  function indexTrackName(code, trackName, fallback) {
+    return trackName || INDEX_TRACK_NAMES[String(code || "")] || fallback || "";
+  }
+
   const CARD_LABELS = {
     "card-daily-poster": "发车战报",
+    "card-discipline": "攻防仓位与策略纪律",
+    "card-radar": "8 大指数估值水位",
+    "card-calendar": "实盘盈亏与发车日历",
     "card-returns": "实盘投资收益",
-    "card-radar": "估值水温表",
-    "card-account": "实盘总账本",
-    "card-today": "今日操作拆解",
     "card-perf": "近 3 年历史回测",
     "card-holdings": "当前分仓持仓",
     "card-ledger": "实盘交易记录",
@@ -29,9 +44,14 @@
 
   const state = {
     preset: "wide",
+    viewMode: "workbench", // "workbench" | "public"
+    drawerTab: "holdings", // "holdings" | "ledger"
     focusCard: "all",
     shotMode: false,
     shotWidth: 680,
+    calMonth: null,
+    calMetric: "pct", // "pct" | "amt"
+    calSelectedDate: null,
     data: null,
   };
 
@@ -108,19 +128,51 @@
     return { text: "适中", cls: "fair" };
   }
 
+  function applyDrawerTab() {
+    document.querySelectorAll(".drawer-tab").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.drawerTab === state.drawerTab);
+    });
+    const holdingsCard = document.getElementById("card-holdings");
+    const ledgerCard = document.getElementById("card-ledger");
+    if (holdingsCard) holdingsCard.classList.toggle("is-active", state.drawerTab === "holdings");
+    if (ledgerCard) ledgerCard.classList.toggle("is-active", state.drawerTab === "ledger");
+  }
+
   function applyLayoutState() {
     const body = document.body;
-    body.classList.remove("preset-wide", "preset-wechat", "preset-xhs", "focus-mode", "shot-mode", "compact-card", "narrow-returns");
+    body.classList.remove(
+      "preset-wide",
+      "preset-wechat",
+      "preset-xhs",
+      "focus-mode",
+      "shot-mode",
+      "compact-card",
+      "narrow-returns",
+      "public-view"
+    );
     body.classList.add("preset-" + state.preset);
+    if (state.viewMode === "public") {
+      body.classList.add("public-view");
+    }
 
     document.querySelectorAll(".preset-group .studio-btn").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.preset === state.preset);
+    });
+
+    document.querySelectorAll(".view-toggle-group .studio-btn").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.viewMode === state.viewMode);
     });
 
     const isFocused = state.focusCard && state.focusCard !== "all";
     document.querySelectorAll(".canvas .card").forEach((c) => {
       c.classList.toggle("is-focused", isFocused && c.id === state.focusCard);
     });
+
+    const drawer = document.getElementById("privateDrawer");
+    if (drawer) {
+      const focusInDrawer = isFocused && (state.focusCard === "card-holdings" || state.focusCard === "card-ledger");
+      drawer.classList.toggle("has-focused-card", focusInDrawer);
+    }
 
     const exitBar = document.getElementById("shotExitBar");
     const selectEl = document.getElementById("focusSelect");
@@ -149,6 +201,8 @@
       if (state.preset === "wechat" || state.preset === "xhs") body.classList.add("narrow-returns");
       exitBar.hidden = true;
     }
+
+    applyDrawerTab();
   }
 
   function openPureShot(cardId) {
@@ -156,6 +210,49 @@
     const w = state.preset === "xhs" ? 460 : state.preset === "wide" ? 820 : 680;
     const url = `${window.location.pathname}?shot=${encodeURIComponent(target)}&w=${w}`;
     window.location.href = url;
+  }
+
+  function renderRiskStrip(data) {
+    const strip = document.getElementById("riskHealthStrip");
+    if (!strip) return;
+    const dec = data.latest_decision || {};
+    const rs = data.risk_summary || {};
+    const alerts = rs.valuation_alerts || dec.valuation_alerts || [];
+    const blocked = rs.intraday_blocked || dec.intraday_blocked || [];
+    const evalDate = rs.eval_data_date || dec.eval_data_date || dec.trade_date || "--";
+    const genTime = String(rs.generated_at || data.generated_at || "").replace("T", " ").slice(0, 16);
+    const hasWarn = alerts.length > 0 || blocked.length > 0;
+
+    let itemsHtml = "";
+    if (hasWarn) {
+      const alertPills = alerts.map((a) => {
+        const tName = indexTrackName(a.code, a.track_name, a.code);
+        const deltaStr = a.pe5y_delta != null ? `单日变动 ${fmtPct(a.pe5y_delta, 1)}` : (a.message || "估值异常");
+        return `<span class="risk-item is-alert">⚠️ <strong>${esc(tName)}</strong> ${esc(deltaStr)}，发文前请核查口径</span>`;
+      });
+      const blockPills = blocked.map((b) => {
+        const tName = indexTrackName(b.code, b.track_name, b.code);
+        const pctStr = b.intraday_pct != null ? fmtPct(b.intraday_pct, 2) : ">+2%";
+        return `<span class="risk-item is-block">🛡️ <strong>${esc(tName)}</strong> 盘中 ${esc(pctStr)}，已自动拦截防追高</span>`;
+      });
+      itemsHtml = [...alertPills, ...blockPills].join("");
+    } else {
+      itemsHtml = `<span class="risk-item is-ok">✅ 14:15 风控体检通过：今日无单日估值异常跳变，无盘中急拉拦截</span>`;
+    }
+
+    strip.hidden = false;
+    strip.innerHTML = `
+      <div class="risk-strip-inner ${hasWarn ? "has-warn" : "is-clean"}">
+        <div class="risk-strip-left">
+          <span class="risk-badge ${hasWarn ? "is-warn" : "is-ok"}">${hasWarn ? "14:15 风控预警" : "14:15 风控正常"}</span>
+          <div class="risk-items">${itemsHtml}</div>
+        </div>
+        <div class="risk-freshness num">
+          <span class="fresh-dot"></span>
+          <span>估值基准 ${esc(evalDate)} · 刷新 ${esc(genTime || "--")}</span>
+        </div>
+      </div>
+    `;
   }
 
   function renderDailyPoster(data) {
@@ -185,6 +282,7 @@
     const totalAmt = Number(dec.total_buy_amount || 0);
     const buyCount = Number(dec.daily_buy_count || 0);
     const sells = dec.sells || [];
+    const blocked = dec.intraday_blocked || [];
     const items = [...(dec.buys || []), ...(dec.rebalance_buys || []), ...sells];
 
     let headlineHtml = "";
@@ -210,7 +308,7 @@
         .map((it) => {
           const isSell = Boolean(it.sell_amount);
           const bInfo = boardMap[it.code] || {};
-          const sName = shortName(it.code, it.name, it.short_name);
+          const sName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
           const tag = posterPlainTag(it, bInfo);
           const amtTxt = isSell ? `卖 ${Number(it.sell_amount).toFixed(0)} 元` : "+100 元";
           let metricSub = "";
@@ -236,10 +334,36 @@
         .join("");
     }
 
+    let blockedNoteHtml = "";
+    if (blocked.length > 0) {
+      const names = blocked.map((b) => indexTrackName(b.code, b.track_name, "")).filter(Boolean).join("、");
+      blockedNoteHtml = `
+        <div class="poster-blocked-note">
+          <span>另有 ${blocked.length} 只（${esc(names || "低估宽基")}）盘中急拉 &gt;2% 已跳过</span>
+          <span class="poster-blocked-tag">防追高</span>
+        </div>
+      `;
+    }
+
     const totalInvested = Number(k.total_invested || 0);
+    const confirmedInv = Number(k.confirmed_invested || 0);
     const profit = Number(k.total_profit || 0);
-    const profitCls = profit > 0 ? "up" : profit < 0 ? "down" : "";
-    const profitTxt = profit === 0 ? "0.00 元" : fmtSignedMoney(profit);
+    const retPct = Number(k.total_return_pct || 0);
+
+    // Align with latest style rule: when |profit| < 10 RMB, highlight return % (or T+1 pending) instead of tiny RMB amount
+    let thirdLabel = "累计收益率";
+    let thirdVal = "待 T+1 确认";
+    let thirdCls = "muted";
+    if (Math.abs(profit) >= 10) {
+      thirdLabel = "累计收益";
+      thirdVal = fmtSignedMoney(profit);
+      thirdCls = profit > 0 ? "up" : "down";
+    } else if (confirmedInv > 0 || profit !== 0 || retPct !== 0) {
+      thirdLabel = "累计收益率";
+      thirdVal = fmtPct(retPct);
+      thirdCls = retPct > 0 ? "up" : retPct < 0 ? "down" : "";
+    }
+
     const dayStr = `${dec.trade_date || "--"} ${pulse.weekday_cn || ""}`.trim();
 
     box.innerHTML = `
@@ -254,6 +378,7 @@
       <h1 class="poster-headline">${headlineHtml}</h1>
 
       <div class="poster-list">${listHtml}</div>
+      ${blockedNoteHtml}
 
       <div class="poster-ledger-strip">
         <div>
@@ -265,8 +390,8 @@
           <div class="strip-cell-val num">${fmtMoney(totalInvested)}</div>
         </div>
         <div>
-          <div class="strip-cell-label">累计收益</div>
-          <div class="strip-cell-val num ${profitCls}">${profitTxt}</div>
+          <div class="strip-cell-label">${thirdLabel}</div>
+          <div class="strip-cell-val num ${thirdCls}">${thirdVal}</div>
         </div>
       </div>
 
@@ -277,85 +402,105 @@
     `;
   }
 
-  function renderAccountCard(data) {
-    const box = document.getElementById("accountContent");
+  function renderDisciplineCard(data) {
+    const box = document.getElementById("disciplineContent");
+    if (!box) return;
     const k = data.kpis || {};
     const alloc = data.allocation || {};
-    const liveDays = Number(k.live_days || 0);
+    const disc = data.discipline || {};
+    const liveDays = Number(disc.live_trading_days !== undefined ? disc.live_trading_days : k.live_days || 0);
     const isLive = data.mode === "live" || liveDays > 0;
-    const totalAssets = Number(k.total_assets !== undefined ? k.total_assets : k.total_market_value || 0);
-    const inTransit = Number(k.in_transit_amount || 0);
-    const totalInvested = Number(k.total_invested || 0);
-    const confirmedInv = Number(k.confirmed_invested || 0);
-    const profit = Number(k.total_profit || 0);
-    const retPct = Number(k.total_return_pct || 0);
-    const orderCnt = Number(k.live_order_count || 0);
-    const skipCnt = Number(k.skip_days_count || 0);
+    const buyDays = Number(disc.buy_days_count !== undefined ? disc.buy_days_count : Math.max(0, liveDays - Number(k.skip_days_count || 0)));
+    const skipDays = Number(disc.skip_days_count !== undefined ? disc.skip_days_count : k.skip_days_count || 0);
+    const blockedCnt = Number(disc.intraday_blocked_count || 0);
+    const rebCnt = Number(disc.rebalance_count || 0);
 
     const hasAlloc = Number(alloc.equity_amount || 0) + Number(alloc.defensive_amount || 0) > 0;
     const targetDef = Number(alloc.defensive_target_pct || 30);
     const eqPct = hasAlloc ? Number(alloc.equity_pct || 0) : 70;
     const defPct = hasAlloc ? Number(alloc.defensive_pct || 0) : targetDef;
+    const defOk = !hasAlloc || defPct >= targetDef - 0.5;
 
-    const profitTxt = profit === 0 && totalInvested === 0 ? "0.00 元" : fmtSignedMoney(profit);
-    const retTxt = retPct === 0 && totalInvested === 0 ? "0.00%" : fmtPct(retPct);
+    const topTrack = disc.max_single_track || null;
+    const topPct = topTrack ? Number(topTrack.pct || 0) : 0;
+    const topWarn = topTrack && topPct >= 40;
+
+    const concHtml = topTrack
+      ? `
+        <div class="conc-box">
+          <div class="conc-head">
+            <span>单赛道集中度检查</span>
+            <span class="num ${topWarn ? "up" : "down"}" style="font-weight:700;">${topWarn ? "偏集中 ≥ 40%" : "安全 < 40%"}</span>
+          </div>
+          <div class="conc-sub num">
+            <span>最高单赛道：<strong>${esc(topTrack.track_name)}</strong></span>
+            <strong>${topPct.toFixed(1)}%</strong>
+          </div>
+          <div class="conc-bar">
+            <div class="conc-fill ${topWarn ? "is-warn" : ""}" style="width:${Math.min(100, topPct).toFixed(1)}%"></div>
+            <div class="conc-limit" style="left:40%" title="40% 集中度提醒线"></div>
+          </div>
+        </div>
+      `
+      : `
+        <div class="conc-box">
+          <div class="conc-head">
+            <span>单赛道集中度检查</span>
+            <span class="muted num">警戒线 40%</span>
+          </div>
+          <div class="conc-sub muted">首笔建仓确认后自动监测单赛道占比</div>
+        </div>
+      `;
 
     box.innerHTML = `
-      <div class="acct-banner">
-        <div class="acct-banner-top">
-          <span class="acct-banner-title">实盘总账本 · 独立分仓「两点半百元实盘」</span>
-          <span class="acct-banner-pill ${isLive ? "is-live" : ""}">${isLive ? `实盘第 ${Math.max(1, liveDays)} 天` : "待开启实盘"}</span>
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-kicker">攻防配比与规则执行</div>
+          <h2 class="card-title">攻防仓位 &amp; 策略纪律</h2>
         </div>
-        <div class="acct-hero-row">
-          <div>
-            <div class="acct-hero-label">当前总资产（含已确认市值 + 在途申购）</div>
-            <div class="acct-hero-val num">${fmtMoney(totalAssets)}</div>
-            ${inTransit > 0 ? `<div class="acct-hero-transit num">含今日在途申购 ${fmtMoney(inTransit)}（待 T+1 确认）</div>` : ""}
-          </div>
-          <div class="acct-ret-box">
-            <div class="acct-hero-label">累计收益 / 收益率</div>
-            <div class="acct-ret-val num">${profitTxt}</div>
-            <div class="num" style="font-size:13px;opacity:0.88;">${retTxt}</div>
-          </div>
+        <span class="pill ${isLive ? "is-live" : "is-warn"} num">${isLive ? `已运行 ${liveDays} 交易日` : "待开启实盘"}</span>
+      </div>
+
+      <div class="alloc-box" style="margin-top:0;">
+        <div class="alloc-head">
+          <span>${hasAlloc ? "当前攻防配比（含今日在途）" : "预设攻防目标配比"}</span>
+          <span class="num ${defOk ? "down" : "up"}" style="font-weight:700;">防守底线 ≥ ${targetDef.toFixed(0)}%</span>
+        </div>
+        <div class="alloc-bar">
+          <div class="alloc-seg-eq" style="width:${eqPct}%"></div>
+          <div class="alloc-seg-def" style="width:${defPct}%"></div>
+          <div class="alloc-target-line" style="left:${100 - targetDef}%" title="防守底仓 30% 目标线"></div>
+        </div>
+        <div class="alloc-legend num">
+          <span><i class="legend-dot" style="background:var(--navy)"></i>宽基进攻 ${eqPct.toFixed(1)}%</span>
+          <span><i class="legend-dot" style="background:#D97706"></i>黄金+国债防守 ${defPct.toFixed(1)}%</span>
         </div>
       </div>
 
-      <div class="acct-body">
-        <div class="acct-mini-grid">
-          <div class="acct-mini-cell">
-            <div class="acct-mini-label">累计投入</div>
-            <div class="acct-mini-val num">${fmtMoney(totalInvested)}</div>
-          </div>
-          <div class="acct-mini-cell">
-            <div class="acct-mini-label">已确认本金</div>
-            <div class="acct-mini-val num">${fmtMoney(confirmedInv)}</div>
-          </div>
-          <div class="acct-mini-cell">
-            <div class="acct-mini-label">发车 / 观望</div>
-            <div class="acct-mini-val num">${orderCnt} 笔 · 观望 ${skipCnt} 天</div>
-          </div>
-        </div>
+      ${concHtml}
 
-        <div class="alloc-box">
-          <div class="alloc-head">
-            <span>${hasAlloc ? "当前攻防仓位配比" : "预设攻防目标配比（待首日成交生效）"}</span>
-            <span class="num muted">防守底仓目标 ≥ ${targetDef.toFixed(0)}%</span>
-          </div>
-          <div class="alloc-bar">
-            <div class="alloc-seg-eq" style="width:${eqPct}%"></div>
-            <div class="alloc-seg-def" style="width:${defPct}%"></div>
-            <div class="alloc-target-line" style="left:${100 - targetDef}%" title="防守底仓 30% 目标线"></div>
-          </div>
-          <div class="alloc-legend num">
-            <span><i class="legend-dot" style="background:var(--navy)"></i>宽基进攻 ${eqPct.toFixed(1)}%${hasAlloc ? ` (${fmtMoney(alloc.equity_amount)})` : ""}</span>
-            <span><i class="legend-dot" style="background:#D97706"></i>黄金+国债防守 ${defPct.toFixed(1)}%${hasAlloc ? ` (${fmtMoney(alloc.defensive_amount)})` : ""}</span>
-          </div>
+      <div class="discipline-kpis">
+        <div class="disc-kpi is-primary">
+          <div class="disc-kpi-label">累计实盘交易日</div>
+          <div class="disc-kpi-val num">${liveDays} <span>天</span></div>
         </div>
+        <div class="disc-kpi">
+          <div class="disc-kpi-label">累计发车</div>
+          <div class="disc-kpi-val num">${buyDays} <span>天</span></div>
+        </div>
+        <div class="disc-kpi">
+          <div class="disc-kpi-label">管住手观望</div>
+          <div class="disc-kpi-val num">${skipDays} <span>天</span></div>
+        </div>
+        <div class="disc-kpi ${blockedCnt > 0 ? "is-amber" : ""}">
+          <div class="disc-kpi-label">防追高拦截 / 止盈</div>
+          <div class="disc-kpi-val num">${blockedCnt} <span>次 · 止盈 ${rebCnt}</span></div>
+        </div>
+      </div>
 
-        <div class="card-watermark" style="margin-top:auto;">
-          <span class="wm-brand">两点半不看盘</span>
-          <span>T+1 确认后 09:00 自动对账更新</span>
-        </div>
+      <div class="card-watermark" style="margin-top:auto;">
+        <span class="wm-brand">两点半不看盘</span>
+        <span>纪律执行统计 · T+1 对账同步</span>
       </div>
     `;
   }
@@ -364,6 +509,7 @@
     const action = String(row.today_action || "观望");
     const isBuy = action.includes("买入");
     const isSell = action.includes("减仓");
+    const isBlocked = Boolean(row.intraday_blocked) || action.includes("急拉");
 
     const bias = Number(row.bias60_pct || 0);
     let dotPct = 50;
@@ -378,25 +524,35 @@
         <span class="thermo-tick" style="left:75%" title="75% 偏贵线"></span>
       `;
     } else {
-      // Map bias60 [-12%, +6%] -> [0%, 100%], 0% sits at 66.7%
       dotPct = Math.max(4, Math.min(96, ((bias + 12) / 18) * 100));
       ticksHtml = `<span class="thermo-tick" style="left:66.7%" title="0% 60日均线"></span>`;
     }
 
     const st = radarShortStatus(row.status_label);
-    const pillCls = isBuy ? "action-pill is-buy" : isSell ? "action-pill is-sell" : "action-pill";
-    const pillTxt = isBuy ? "+100元" : isSell ? "减2成" : "观望";
+    const pillCls = isBuy
+      ? "action-pill is-buy"
+      : isSell
+      ? "action-pill is-sell"
+      : isBlocked
+      ? "action-pill is-blocked"
+      : "action-pill";
+    const pillTxt = isBuy ? "+100元" : isSell ? "减2成" : isBlocked ? "急拉跳过" : "观望";
+    const rowCls = isBuy ? "is-buy" : isSell ? "is-sell" : isBlocked ? "is-blocked" : "";
     const metricTxt =
       !isDefensive && row.pe5y !== null && row.pe5y !== undefined
         ? `PE分位 ${Number(row.pe5y).toFixed(1)}%`
         : `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}%`;
+    const jumpHtml = row.pe5y_jump_alert
+      ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
+      : "";
 
     return `
-      <div class="radar-row ${isBuy ? "is-buy" : isSell ? "is-sell" : ""}">
+      <div class="radar-row ${rowCls}">
         <div class="radar-left">
           <div class="radar-left-top">
             <span class="radar-name">${esc(row.track_name)}</span>
             <span class="radar-tag ${st.cls}">${esc(st.text)}</span>
+            ${jumpHtml}
           </div>
           <div class="radar-metric num">${esc(metricTxt)}</div>
         </div>
@@ -431,18 +587,18 @@
     box.innerHTML = `
       <div class="radar-head">
         <div class="radar-head-top">
-          <h2 class="card-title">8 只基金估值水位</h2>
+          <h2 class="card-title">8 大指数估值水位</h2>
           <span class="radar-date num">${esc(dec.trade_date || "--")}</span>
         </div>
         <div class="radar-head-sub">
-          <div class="card-sub">宽基看近 5 年 PE 分位 · 科创50/金债看 60 日偏离</div>
+          <div class="card-sub">宽基看近 5 年 PE 分位 · 科创50/黄金/国开债看 60 日均线偏离</div>
           ${avgTemp !== null ? `<span class="radar-temp-pill num">宽基均温 <strong>${avgTemp.toFixed(1)}°</strong></span>` : ""}
         </div>
       </div>
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>宽基（${equities.length} 只 · PE 分位 / 60 日偏离）</span>
+          <span>宽基进攻（${equities.length} 只 · PE 分位 / 60 日偏离）</span>
           <span class="radar-scale-hint">便宜 ← 水位 → 偏贵</span>
         </div>
         <div class="radar-table">
@@ -452,7 +608,7 @@
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>防守（${defensives.length} 只 · 60 日均线偏离）</span>
+          <span>防守底仓（${defensives.length} 只 · 60 日均线偏离）</span>
         </div>
         <div class="radar-table">
           ${defensives.map((r) => renderRadarRow(r, true)).join("")}
@@ -464,6 +620,232 @@
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
+  }
+
+  function buildMonthWeekdayCells(monthKey, dayMap) {
+    const parts = monthKey.split("-").map(Number);
+    const year = parts[0];
+    const month = parts[1]; // 1..12
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const cells = [];
+
+    let firstWeekdayCol = null;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const wd = new Date(year, month - 1, d).getDay(); // 0=Sun, 1=Mon..5=Fri, 6=Sat
+      if (wd === 0 || wd === 6) continue;
+      if (firstWeekdayCol === null) {
+        firstWeekdayCol = wd - 1; // 0..4
+        for (let pad = 0; pad < firstWeekdayCol; pad++) {
+          cells.push({ empty: true });
+        }
+      }
+      const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      cells.push({ empty: false, day: d, date: dateStr, rec: dayMap[dateStr] || null });
+    }
+    return cells;
+  }
+
+  function renderCalendar(data) {
+    const box = document.getElementById("calendarContent");
+    if (!box) return;
+    const rs = data.returns_summary || {};
+    const calDays = rs.calendar_days || [];
+    const fallbackDate = (data.latest_decision || {}).trade_date || rs.latest_date || new Date().toISOString().slice(0, 10);
+    const monthsSet = new Set(calDays.map((x) => String(x.date || "").slice(0, 7)).filter((m) => m.length === 7));
+    if (monthsSet.size === 0) monthsSet.add(String(fallbackDate).slice(0, 7));
+    const months = Array.from(monthsSet).sort();
+
+    if (!state.calMonth || !months.includes(state.calMonth)) {
+      state.calMonth = months[months.length - 1];
+    }
+    const monthIdx = months.indexOf(state.calMonth);
+    const monthDays = calDays.filter((x) => String(x.date || "").startsWith(state.calMonth));
+    const dayMap = {};
+    for (const d of monthDays) dayMap[d.date] = d;
+
+    if (!state.calSelectedDate || !dayMap[state.calSelectedDate]) {
+      state.calSelectedDate = monthDays.length > 0 ? monthDays[monthDays.length - 1].date : null;
+    }
+
+    const cells = buildMonthWeekdayCells(state.calMonth, dayMap);
+    const [yStr, mStr] = state.calMonth.split("-");
+    const monthLabel = `${yStr}年${Number(mStr)}月`;
+
+    let monthProfit = 0;
+    let monthRetDelta = 0;
+    let winDays = 0;
+    let lossDays = 0;
+    let buyDays = 0;
+    let skipDays = 0;
+    let pnlCount = 0;
+
+    for (const d of monthDays) {
+      if (d.has_pnl) {
+        pnlCount++;
+        const dp = Number(d.daily_profit || 0);
+        const dr = Number(d.daily_return_delta || 0);
+        monthProfit += dp;
+        monthRetDelta += dr;
+        if (dp > 0) winDays++;
+        else if (dp < 0) lossDays++;
+      }
+      if (Number(d.buy_count || 0) > 0) buyDays++;
+      else if (d.action_badge === "观望") skipDays++;
+    }
+
+    const gridHtml = cells
+      .map((c) => {
+        if (c.empty) return `<div class="cal-day-cell is-pad"></div>`;
+        const rec = c.rec;
+        if (!rec) {
+          return `
+            <div class="cal-day-cell is-idle">
+              <div class="cal-day-top"><span class="cal-day-num num">${c.day}</span></div>
+              <div class="cal-day-val num muted">--</div>
+            </div>
+          `;
+        }
+        const isSel = state.calSelectedDate === c.date;
+        let toneCls = "is-pending";
+        let valTxt = "待结算";
+        if (rec.has_pnl) {
+          const v = state.calMetric === "pct" ? Number(rec.daily_return_delta || 0) : Number(rec.daily_profit || 0);
+          toneCls = v > 0 ? "is-win" : v < 0 ? "is-loss" : "is-flat";
+          if (state.calMetric === "pct") {
+            valTxt = v === 0 ? "0.00%" : fmtPct(v, 2);
+          } else {
+            valTxt = v === 0 ? "0.0" : (v > 0 ? "+" : "") + v.toFixed(1);
+          }
+        }
+        const badge = rec.action_badge || "--";
+        const badgeCls =
+          badge === "拦截"
+            ? "is-block"
+            : badge === "止盈"
+            ? "is-sell"
+            : badge.startsWith("买")
+            ? "is-buy"
+            : "is-skip";
+
+        return `
+          <button type="button" class="cal-day-cell ${toneCls} ${isSel ? "is-selected" : ""}" data-cal-date="${esc(c.date)}">
+            <div class="cal-day-top">
+              <span class="cal-day-num num">${c.day}</span>
+              ${badge !== "--" ? `<span class="cal-act-badge ${badgeCls}">${esc(badge)}</span>` : ""}
+            </div>
+            <div class="cal-day-val num">${esc(valTxt)}</div>
+          </button>
+        `;
+      })
+      .join("");
+
+    const selRec = state.calSelectedDate ? dayMap[state.calSelectedDate] : null;
+    let detailHtml = "";
+    if (selRec) {
+      const pnlPart = selRec.has_pnl
+        ? `日收益 <strong class="${Number(selRec.daily_profit || 0) >= 0 ? "up" : "down"}">${fmtPct(selRec.daily_return_delta, 2)} (${fmtSignedMoney(selRec.daily_profit)})</strong>`
+        : `<span class="muted">在途待 T+1 净值结算</span>`;
+      const alphaPart =
+        selRec.has_pnl && selRec.alpha_delta != null
+          ? ` · 相对沪深300 <strong class="${Number(selRec.alpha_delta) >= 0 ? "up" : "down"}">${fmtPct(selRec.alpha_delta, 2)}</strong>`
+          : "";
+      detailHtml = `
+        <div class="cal-detail-strip">
+          <div class="cal-detail-top num">
+            <strong>${esc(selRec.date.slice(5))} 交易日明细</strong>
+            <span>${pnlPart}${alphaPart}</span>
+          </div>
+          <div class="cal-detail-desc">${esc(selRec.action_detail || "")}</div>
+        </div>
+      `;
+    } else {
+      detailHtml = `
+        <div class="cal-detail-strip">
+          <div class="cal-detail-desc muted">开启实盘后，每日 14:15 发车记录与次日 09:00 结算盈亏将自动点亮对应交易日。</div>
+        </div>
+      `;
+    }
+
+    const activePnlDays = winDays + lossDays;
+    const winRateTxt = activePnlDays > 0 ? `${((winDays / activePnlDays) * 100).toFixed(1)}%` : "--";
+    const monthValTxt =
+      pnlCount === 0
+        ? "待结算"
+        : state.calMetric === "pct"
+        ? fmtPct(monthRetDelta, 2)
+        : fmtSignedMoney(monthProfit);
+    const monthValCls = pnlCount === 0 ? "muted" : (state.calMetric === "pct" ? monthRetDelta : monthProfit) >= 0 ? "up" : "down";
+
+    box.innerHTML = `
+      <div class="cal-header">
+        <div class="card-title-wrap">
+          <div class="card-kicker">周一至周五交易日历 · 盈亏与操作双叠加</div>
+          <h2 class="card-title">实盘盈亏与发车日历</h2>
+        </div>
+        <div class="cal-controls">
+          <div class="cal-month-nav">
+            <button type="button" class="cal-nav-btn" id="calPrevBtn" ${monthIdx <= 0 ? "disabled" : ""} aria-label="上个月">◀</button>
+            <span class="cal-month-label num">${esc(monthLabel)}</span>
+            <button type="button" class="cal-nav-btn" id="calNextBtn" ${monthIdx >= months.length - 1 ? "disabled" : ""} aria-label="下个月">▶</button>
+          </div>
+          <div class="cal-metric-toggle" role="group" aria-label="盈亏指标切换">
+            <button type="button" class="cal-metric-btn ${state.calMetric === "pct" ? "is-active" : ""}" data-cal-metric="pct">收益率%</button>
+            <button type="button" class="cal-metric-btn ${state.calMetric === "amt" ? "is-active" : ""}" data-cal-metric="amt">盈亏额</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cal-weekdays">
+        <span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span>
+      </div>
+      <div class="cal-month-grid">${gridHtml}</div>
+
+      ${detailHtml}
+
+      <div class="cal-summary-strip num">
+        <span>本月 <strong class="${monthValCls}">${monthValTxt}</strong></span>
+        <span>胜率 <strong>${winRateTxt}</strong>（${winDays}红/${lossDays}绿）</span>
+        <span>发车 <strong>${buyDays}</strong>天 · 观望 <strong>${skipDays}</strong>天</span>
+      </div>
+
+      <div class="card-watermark">
+        <span class="wm-brand">两点半不看盘 · 盈亏发车日历</span>
+        <span>${state.calMetric === "pct" ? "日收益率% 口径" : "日盈亏额(元) 口径"} · 仅指数口径</span>
+      </div>
+    `;
+
+    const prevBtn = document.getElementById("calPrevBtn");
+    const nextBtn = document.getElementById("calNextBtn");
+    if (prevBtn) {
+      prevBtn.addEventListener("click", () => {
+        if (monthIdx > 0) {
+          state.calMonth = months[monthIdx - 1];
+          state.calSelectedDate = null;
+          renderCalendar(state.data);
+        }
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener("click", () => {
+        if (monthIdx < months.length - 1) {
+          state.calMonth = months[monthIdx + 1];
+          state.calSelectedDate = null;
+          renderCalendar(state.data);
+        }
+      });
+    }
+    box.querySelectorAll(".cal-metric-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.calMetric = btn.dataset.calMetric;
+        renderCalendar(state.data);
+      });
+    });
+    box.querySelectorAll(".cal-day-cell[data-cal-date]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.calSelectedDate = btn.dataset.calDate;
+        renderCalendar(state.data);
+      });
+    });
   }
 
   function layoutEndLabels(items, minY, maxY, minGap) {
@@ -505,82 +887,37 @@
     const profitTxt = !hasProfit ? "--" : fmtSignedMoney(totalProfit);
     const retTxt = !hasProfit ? "--" : fmtPct(totalRet);
 
-    const dailyProfit = rs.daily_profit;
-    const dailyDelta = rs.daily_return_delta;
-    const dailyCls = dailyProfit == null ? "muted" : Number(dailyProfit) > 0 ? "up" : Number(dailyProfit) < 0 ? "down" : "";
-    const dailyTxt = dailyProfit == null ? "--" : fmtSignedMoney(dailyProfit);
-    const dailySub = dailyProfit == null ? "待 T+1 净值结算" : `${rs.latest_date || ""} (${fmtPct(dailyDelta)})`;
-
     const alphaHs = rs.alpha_vs_hs300_pct;
     const alphaCls = alphaHs == null ? "muted" : Number(alphaHs) >= 0 ? "up" : "down";
     const alphaTxt = alphaHs == null ? "--" : fmtPct(alphaHs);
-    const alphaSub = rs.alpha_vs_eq_pct != null ? `相对8只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "按同日同额扣款对标";
 
     const periods = rs.periods || {};
     const periodCells = [
       { label: "近 5 日", val: periods.last_5d_pct },
       { label: "近 20 日", val: periods.last_20d_pct },
-      { label: "今年以来", val: periods.ytd_pct },
       { label: "成立以来", val: periods.since_inception_pct },
-      { label: "实盘最大回撤", val: hasData && liveCurve.length >= 2 ? rs.max_drawdown_pct : null, neutral: true },
+      { label: "最大回撤", val: hasData && liveCurve.length >= 2 ? rs.max_drawdown_pct : null, neutral: true },
       { label: "日胜率", val: rs.win_rate_pct, suffix: "%", unsigned: true },
     ];
-
-    const calItems = rs.daily_calendar || [];
-    let calHtml = "";
-    if (calItems.length > 0) {
-      calHtml = `
-        <div class="pnl-cal-grid">
-          ${calItems
-            .map((c) => {
-              const p = Number(c.daily_profit || 0);
-              const cls = p > 0 ? "is-win" : p < 0 ? "is-loss" : "";
-              const valStr = p === 0 ? "0" : (p > 0 ? "+" : "") + p.toFixed(1);
-              return `
-                <div class="pnl-cal-cell ${cls}" title="${esc(c.date)} 累计收益 ${fmtSignedMoney(c.cum_profit)}">
-                  <div class="pnl-cal-date num">${esc(String(c.date || "").slice(5))}</div>
-                  <div class="pnl-cal-val num">${valStr}</div>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>
-        <div class="cal-empty-note num">盈利 ${rs.win_days || 0} 天 · 亏损 ${rs.loss_days || 0} 天 · 持平 ${rs.flat_days || 0} 天（单位：元）</div>
-      `;
-    } else {
-      calHtml = `
-        <div class="pnl-cal-grid">
-          ${["一", "二", "三", "四", "五", "一", "二"]
-            .map(
-              (d) => `
-              <div class="pnl-cal-cell is-placeholder">
-                <div class="pnl-cal-date">周${d}</div>
-                <div class="pnl-cal-val num">--</div>
-              </div>
-            `
-            )
-            .join("")}
-        </div>
-        <div class="cal-empty-note">确认实盘后每日 09:00 记账当日真实盈亏</div>
-      `;
-    }
 
     const contribs = rs.fund_contributions || [];
     let contribHtml = "";
     if (contribs.length > 0) {
-      const maxAbs = Math.max(1, ...contribs.map((c) => Math.abs(Number(c.profit || 0))));
+      const maxAbs = Math.max(0.1, ...contribs.map((c) => Math.abs(Number(c.profit_pct || 0))));
       contribHtml = `
         <div class="contrib-list">
           ${contribs
             .map((c) => {
               const p = Number(c.profit || 0);
-              const cls = p > 0 ? "up" : p < 0 ? "down" : "flat";
-              const wPct = Math.max(4, Math.min(100, (Math.abs(p) / maxAbs) * 100));
+              const pct = Number(c.profit_pct || 0);
+              const cls = pct > 0 ? "up" : pct < 0 ? "down" : "flat";
+              const wPct = Math.max(6, Math.min(100, (Math.abs(pct) / maxAbs) * 100));
+              const valDisplay = Math.abs(p) >= 10 ? `${fmtPct(pct)} (${fmtSignedMoney(p)})` : fmtPct(pct);
               return `
                 <div class="contrib-row">
                   <div class="contrib-head">
-                    <span class="contrib-name">${esc(c.short_name)} <span class="muted num" style="font-weight:500;">${esc(c.code)}</span></span>
-                    <span class="${cls} num" style="font-weight:800;">${fmtSignedMoney(p)} (${fmtPct(c.profit_pct)})</span>
+                    <span class="contrib-name">${esc(indexTrackName(c.code, c.track_name, c.short_name))}</span>
+                    <span class="${cls} num" style="font-weight:800;">${valDisplay}</span>
                   </div>
                   <div class="contrib-bar-track">
                     <div class="contrib-bar-fill ${cls}" style="width:${wPct.toFixed(1)}%"></div>
@@ -592,112 +929,90 @@
         </div>
       `;
     } else {
-      contribHtml = `<div class="ret-sub-empty">T+1 确认持仓份额后显示每只基金盈亏贡献</div>`;
+      contribHtml = `<div class="ret-sub-empty">T+1 确认持仓份额后显示各赛道收益率贡献</div>`;
     }
 
     const badgePill = hasData
-      ? `<span class="pill is-live num">实盘第 ${liveCurve.length} 天 · 实时更新</span>`
+      ? `<span class="pill is-live num">已结算 ${liveCurve.length} 天</span>`
       : isLiveMode
-      ? `<span class="pill is-warn">实盘待结算（T+1 确认后出曲线）</span>`
-      : `<span class="pill">未开启实盘 · 真实收益模块</span>`;
+      ? `<span class="pill is-warn">待 T+1 确认出曲线</span>`
+      : `<span class="pill">未开启实盘</span>`;
 
     box.innerHTML = `
       <div class="card-header">
         <div class="card-title-wrap">
           <div class="card-kicker">真实盈亏统计 · 与历史回测严格分离</div>
-          <h2 class="card-title">实盘投资收益</h2>
+          <h2 class="card-title">实盘收益率对比 &amp; 赛道贡献</h2>
         </div>
         ${badgePill}
       </div>
 
-      <div class="ret-kpis">
+      <div class="ret-kpis-compact">
         <div class="ret-kpi-box is-highlight">
-          <div class="ret-kpi-label">实盘累计收益</div>
-          <div class="ret-kpi-val num ${profitCls}">${profitTxt}</div>
-          <div class="ret-kpi-sub num">累计投入 ${fmtMoney(k.total_invested || 0)}</div>
-        </div>
-        <div class="ret-kpi-box">
           <div class="ret-kpi-label">累计收益率</div>
           <div class="ret-kpi-val num ${profitCls}">${retTxt}</div>
-          <div class="ret-kpi-sub num">已确认本金 ${fmtMoney(k.confirmed_invested || 0)}</div>
+          <div class="ret-kpi-sub num">${Math.abs(totalProfit) >= 10 ? profitTxt : `已确认 ${fmtMoney(k.confirmed_invested || 0)}`}</div>
         </div>
         <div class="ret-kpi-box">
-          <div class="ret-kpi-label">最新一日盈亏</div>
-          <div class="ret-kpi-val num ${dailyCls}">${dailyTxt}</div>
-          <div class="ret-kpi-sub num">${esc(dailySub)}</div>
-        </div>
-        <div class="ret-kpi-box">
-          <div class="ret-kpi-label">实盘跑赢沪深 300</div>
+          <div class="ret-kpi-label">跑赢沪深 300</div>
           <div class="ret-kpi-val num ${alphaCls}">${alphaTxt}</div>
-          <div class="ret-kpi-sub num">${esc(alphaSub)}</div>
+          <div class="ret-kpi-sub num">${rs.alpha_vs_eq_pct != null ? `相对8只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "同日同额扣款对标"}</div>
         </div>
       </div>
 
-      <div class="ret-main-grid">
-        <div class="ret-panel">
-          <div class="ret-panel-head">
-            <span class="ret-panel-title">实盘累计收益率走势</span>
-            <div class="ret-panel-legend">
-              <span><i class="line-swatch red"></i> 实盘</span>
-              <span><i class="line-swatch navy"></i> 8只等权</span>
-              <span><i class="line-swatch slate"></i> 沪深300</span>
-            </div>
+      <div class="ret-panel" style="margin-top:12px;">
+        <div class="ret-panel-head">
+          <span class="ret-panel-title">实盘累计收益率走势</span>
+          <div class="ret-panel-legend">
+            <span><i class="line-swatch red"></i> 实盘</span>
+            <span><i class="line-swatch navy"></i> 8只等权</span>
+            <span><i class="line-swatch slate"></i> 沪深300</span>
           </div>
-          <div class="ret-chart-wrap">
-            <svg id="liveCurveSvg" viewBox="0 0 560 205" preserveAspectRatio="xMidYMid meet"></svg>
-          </div>
-          <div class="period-strip">
-            ${periodCells
-              .map((cell) => {
-                const hasV = cell.val !== null && cell.val !== undefined;
-                let cls = "muted";
-                let txt = "--";
-                if (hasV) {
-                  const n = Number(cell.val);
-                  if (cell.unsigned) {
-                    cls = "navy";
-                    txt = n.toFixed(1) + (cell.suffix || "%");
-                  } else if (cell.neutral) {
-                    cls = n < 0 ? "down" : "";
-                    txt = n.toFixed(2) + "%";
-                  } else {
-                    cls = n > 0 ? "up" : n < 0 ? "down" : "";
-                    txt = fmtPct(n);
-                  }
+        </div>
+        <div class="ret-chart-wrap">
+          <svg id="liveCurveSvg" viewBox="0 0 560 185" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="period-strip period-strip-5">
+          ${periodCells
+            .map((cell) => {
+              const hasV = cell.val !== null && cell.val !== undefined;
+              let cls = "muted";
+              let txt = "--";
+              if (hasV) {
+                const n = Number(cell.val);
+                if (cell.unsigned) {
+                  cls = "navy";
+                  txt = n.toFixed(1) + (cell.suffix || "%");
+                } else if (cell.neutral) {
+                  cls = n < 0 ? "down" : "";
+                  txt = n.toFixed(2) + "%";
+                } else {
+                  cls = n > 0 ? "up" : n < 0 ? "down" : "";
+                  txt = fmtPct(n);
                 }
-                return `
-                  <div class="period-cell">
-                    <div class="period-cell-label">${esc(cell.label)}</div>
-                    <div class="period-cell-val num ${cls}">${txt}</div>
-                  </div>
-                `;
-              })
-              .join("")}
-          </div>
+              }
+              return `
+                <div class="period-cell">
+                  <div class="period-cell-label">${esc(cell.label)}</div>
+                  <div class="period-cell-val num ${cls}">${txt}</div>
+                </div>
+              `;
+            })
+            .join("")}
         </div>
+      </div>
 
-        <div class="ret-side-col">
-          <div class="ret-panel">
-            <div class="ret-panel-head">
-              <span class="ret-panel-title">实盘盈亏日历（近 14 个交易日）</span>
-              <span class="muted num" style="font-size:11px;">${calItems.length > 0 ? `${calItems.length} 天记录` : "待开启"}</span>
-            </div>
-            ${calHtml}
-          </div>
-
-          <div class="ret-panel" style="flex:1;">
-            <div class="ret-panel-head">
-              <span class="ret-panel-title">单只基金收益贡献榜</span>
-              <span class="muted num" style="font-size:11px;">${contribs.length > 0 ? `${contribs.length} 只持仓` : "暂无持仓"}</span>
-            </div>
-            ${contribHtml}
-          </div>
+      <div class="ret-panel" style="margin-top:10px;flex:1;">
+        <div class="ret-panel-head">
+          <span class="ret-panel-title">赛道收益率贡献榜</span>
+          <span class="muted num" style="font-size:11px;">${contribs.length > 0 ? `${contribs.length} 个持仓赛道` : "暂无持仓"}</span>
         </div>
+        ${contribHtml}
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘 · 实盘投资收益总览</span>
-        <span>仅统计同花顺独立分仓真实持仓与净值，严禁混入演练与回测数据</span>
+        <span class="wm-brand">两点半不看盘 · 实盘投资收益</span>
+        <span>仅统计真实持仓与净值，严禁混入回测数据</span>
       </div>
     `;
 
@@ -707,7 +1022,7 @@
   function renderLiveCurveSvg(liveCurve) {
     const svg = document.getElementById("liveCurveSvg");
     if (!svg) return;
-    const W = 560, H = 205, padL = 42, padR = 72, padT = 18, padB = 26;
+    const W = 560, H = 185, padL = 42, padR = 72, padT = 16, padB = 24;
 
     if (!liveCurve || liveCurve.length === 0) {
       const zeroY = padT + (H - padT - padB) / 2;
@@ -958,83 +1273,6 @@
     `;
   }
 
-  function renderToday(data) {
-    const box = document.getElementById("todayContent");
-    const dec = data.latest_decision;
-    if (!dec) {
-      box.innerHTML = `
-        <div class="card-header">
-          <div class="card-title-wrap">
-            <div class="card-kicker">操作逻辑拆解</div>
-            <h2 class="card-title">今日 14:30 操作拆解</h2>
-          </div>
-        </div>
-        <div class="empty-box"><span class="empty-dot"></span><span>等待当日 14:15 规则信号</span></div>
-      `;
-      return;
-    }
-
-    const totalAmt = Number(dec.total_buy_amount || 0);
-    const buyCount = Number(dec.daily_buy_count || 0);
-    const sells = dec.sells || [];
-    const items = [...(dec.buys || []), ...(dec.rebalance_buys || []), ...sells];
-    const pickedCodes = new Set(items.map((x) => x.code));
-    const skipped = (dec.board || []).filter((b) => !pickedCodes.has(b.code));
-
-    const itemsHtml =
-      items.length === 0
-        ? `<div class="empty-box"><span class="empty-dot"></span><span>全池均不在便宜或低吸区间，今日 0 元空仓观望。</span></div>`
-        : items
-            .map((it) => {
-              const isSell = Boolean(it.sell_amount);
-              const sName = shortName(it.code, it.name, it.short_name);
-              return `
-                <div class="today-item">
-                  <div class="today-item-top">
-                    <span class="today-item-name">${esc(it.track_name || "")} · ${esc(sName)} <span class="muted num" style="font-weight:500;font-size:12px;">${esc(it.code)}</span></span>
-                    <span class="action-pill ${isSell ? "is-sell" : "is-buy"} num">${isSell ? `卖 ${Number(it.sell_amount).toFixed(0)} 元` : "+100 元"}</span>
-                  </div>
-                  <div class="today-item-reason">${esc(it.reason || "")}</div>
-                </div>
-              `;
-            })
-            .join("");
-
-    const skippedChips = skipped
-      .map((b) => {
-        const valStr = b.pe5y != null ? `PE ${Number(b.pe5y).toFixed(0)}%` : `60日 ${fmtPct(b.bias60_pct, 1)}`;
-        return `<span class="skip-chip num">${esc(b.track_name)} · ${valStr}（${esc(b.status_label)}）</span>`;
-      })
-      .join("");
-
-    box.innerHTML = `
-      <div class="card-header">
-        <div class="card-title-wrap">
-          <div class="card-kicker">大白话可解释性 · 无花哨策略名</div>
-          <h2 class="card-title">今日 14:30 操作拆解</h2>
-        </div>
-        <span class="pill num">${esc(dec.trade_date || "--")}</span>
-      </div>
-
-      <div class="today-headline">${totalAmt <= 0 && sells.length === 0 ? "今日不动（0 元观望）" : `今日买入 ${buyCount} 只 · 合计 ${totalAmt.toFixed(0)} 元`}</div>
-      <div class="card-sub">${esc(data.rules_summary || "")}</div>
-
-      <div class="today-items">${itemsHtml}</div>
-
-      ${skipped.length > 0 ? `
-        <div class="skip-chips-box">
-          <div class="skip-chips-title">今日未动标的（${skipped.length} 只观望）</div>
-          <div class="skip-chips">${skippedChips}</div>
-        </div>
-      ` : ""}
-
-      <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
-        <span>${dec.eval_data_date ? `估值基准日 ${esc(dec.eval_data_date)}` : "14:15 盘中实时过滤"}</span>
-      </div>
-    `;
-  }
-
   function renderHoldings(data) {
     const box = document.getElementById("holdingsContent");
     const holdings = data.holdings || [];
@@ -1075,7 +1313,7 @@
       box.innerHTML = `
         <div class="card-header">
           <div class="card-title-wrap">
-            <div class="card-kicker">独立分仓「两点半百元实盘」</div>
+            <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
             <h2 class="card-title">当前分仓持仓</h2>
           </div>
           <span class="pill is-live num">已确认 ${holdings.length} 只</span>
@@ -1111,7 +1349,7 @@
       box.innerHTML = `
         <div class="card-header">
           <div class="card-title-wrap">
-            <div class="card-kicker">独立分仓「两点半百元实盘」</div>
+            <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
             <h2 class="card-title">当前分仓持仓</h2>
           </div>
           <span class="pill is-warn num">今日在途 ${inTransit.length} 笔</span>
@@ -1128,7 +1366,7 @@
     box.innerHTML = `
       <div class="card-header">
         <div class="card-title-wrap">
-          <div class="card-kicker">独立分仓「两点半百元实盘」</div>
+          <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
           <h2 class="card-title">当前分仓持仓</h2>
         </div>
         <span class="pill">待确认持仓</span>
@@ -1219,12 +1457,13 @@
     modeBadge.textContent = isLive ? "实盘运行中" : "演练预览模式";
     modeBadge.classList.toggle("is-live", isLive);
 
+    renderRiskStrip(data);
     renderDailyPoster(data);
-    renderAccountCard(data);
-    renderReturns(data);
+    renderDisciplineCard(data);
     renderRadar(data);
+    renderCalendar(data);
+    renderReturns(data);
     renderPerf(data);
-    renderToday(data);
     renderHoldings(data);
     renderLedger(data);
   }
@@ -1246,10 +1485,24 @@
 
     applyLayoutState();
 
+    document.querySelectorAll(".view-toggle-group .studio-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.viewMode = btn.dataset.viewMode;
+        applyLayoutState();
+      });
+    });
+
     document.querySelectorAll(".preset-group .studio-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.preset = btn.dataset.preset;
         applyLayoutState();
+      });
+    });
+
+    document.querySelectorAll(".drawer-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.drawerTab = btn.dataset.drawerTab;
+        applyDrawerTab();
       });
     });
 

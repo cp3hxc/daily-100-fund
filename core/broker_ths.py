@@ -6,6 +6,18 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.fees import (
+    calc_fifo_redemption,
+    fee_rate_for_days,
+    parse_broker_hold_lots,
+    parse_broker_step_rates,
+)
+
+REDEEM_AGREEMENT = {
+    "title": "基金赎回协议",
+    "agreementUrl": "https://trade.5ifund.com/fetrade/ifundTradeHelp/protocol/sell.html",
+}
+
 
 class BrokerError(RuntimeError):
     """Raised on any aijijin CLI failure or safety guard violation."""
@@ -21,7 +33,7 @@ def _run_cli(args: List[str], timeout: int = 30) -> Dict[str, Any]:
             timeout=timeout,
         )
     except FileNotFoundError as exc:
-        raise BrokerError("aijijin 未安装或不在 PATH 中") from exc
+        raise BrokerError("aijijin 未安装或不在 PATH 中（仅 dry-run 模式可跳过券商 CLI）") from exc
     stdout = (proc.stdout or "").strip()
     if not stdout:
         raise BrokerError(f"aijijin {' '.join(args)} 无输出 (exit={proc.returncode}): {proc.stderr.strip()}")
@@ -385,6 +397,7 @@ def submit_live_buys(
                 "fund_code": b["code"],
                 "fund_name": b["name"],
                 "amount": b["amount"],
+                "source": b.get("source", "daily_budget"),
                 "status": "DRY_RUN_READY",
                 "order_id": "",
                 "preflight": preflights[b["code"]],
@@ -476,6 +489,7 @@ def submit_live_buys(
                 "fund_code": code,
                 "fund_name": b["name"],
                 "amount": float(b["amount"]),
+                "source": b.get("source", "daily_budget"),
                 "status": "已提交，待确认",
                 "order_id": order_id,
             }
@@ -498,5 +512,253 @@ def submit_live_buys(
             det_futs = {executor.submit(_query_detail, results[idx]["order_id"]): idx for idx in order_indices}
             for fut in as_completed(det_futs):
                 results[det_futs[fut]]["status"] = fut.result()
+
+    return results
+
+
+def preflight_sell_check(
+    fund_code: str,
+    target_amount: float,
+    subaccount_id: str,
+    redeem_tiers: Optional[List[Dict[str, Any]]] = None,
+    min_hold_days: int = 7,
+    min_sell_amount: float = 100.0,
+    fallback_lots: Optional[List[Dict[str, Any]]] = None,
+    as_of_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Read-only redeem-render inspection enforcing >= min_hold_days FIFO fee protection."""
+    if not subaccount_id:
+        raise BrokerError("未绑定有效的同花顺独立分仓 ID，无法核对赎回份额")
+
+    res = _run_cli(["fund", "redeem-render", "--fund-code", fund_code, "--transaction-account-id", subaccount_id])
+    d = (res.get("data") or {}).get("data") or {}
+    fund_info = d.get("fundInfo") or {}
+    wallet_info = d.get("walletInfo") or {}
+    share_list = d.get("shareList") or []
+
+    can_wallet = str(fund_info.get("canRedeemToWallet") or "") == "1" and str(wallet_info.get("usable") or "") == "1"
+    if not can_wallet:
+        raise BrokerError(f"基金 {fund_code} 当前不支持赎回到同花顺钱包")
+
+    nav = _parse_float(fund_info.get("nav"), 0.0)
+    if nav <= 0:
+        raise BrokerError(f"基金 {fund_code} 未返回有效单位净值")
+
+    min_vol = _parse_float(fund_info.get("minRedemptionVol"), 1.0)
+    max_vol = _parse_float(fund_info.get("maxRedemptionVol"), 1e12)
+    min_bal = _parse_float(fund_info.get("minAccountBalance"), 0.0)
+
+    usable_vol = 0.0
+    if share_list:
+        usable_vol = _parse_float(share_list[0].get("totalUsableVolText"), 0.0)
+    broker_lots = parse_broker_hold_lots(d.get("shareHoldTimeList"))
+    if usable_vol <= 0 and broker_lots:
+        usable_vol = sum(lt["shares"] for lt in broker_lots)
+
+    tiers = parse_broker_step_rates(fund_info.get("stepRates")) if fund_info.get("stepRates") else redeem_tiers
+    lots = broker_lots if broker_lots is not None else (fallback_lots or [])
+
+    max_redeemable_vol = min(max_vol, max(0.0, usable_vol - min_bal))
+    capped_target = min(float(target_amount), round(max_redeemable_vol * nav, 2))
+
+    plan = calc_fifo_redemption(
+        lots=lots,
+        target_amount=capped_target,
+        nav=nav,
+        redeem_tiers=tiers,
+        min_hold_days=min_hold_days,
+        min_sell_amount=min_sell_amount,
+        as_of_date=as_of_date,
+    )
+
+    if plan["can_sell"] and plan["shares_to_sell"] < min_vol:
+        plan["can_sell"] = False
+        plan["blocked_reason"] = f"可卖份额 {plan['shares_to_sell']:.2f} 份低于最低赎回份额 {min_vol:.2f} 份"
+
+    return {
+        "fund_code": fund_code,
+        "nav": nav,
+        "usable_vol": round(usable_vol, 2),
+        "min_redemption_vol": min_vol,
+        "min_account_balance": min_bal,
+        "tiers": tiers,
+        "uses_broker_hold_days": broker_lots is not None,
+        "eligible_value": plan["eligible_value"],
+        "eligible_shares": plan["eligible_shares"],
+        "penalty_protected_shares": plan["penalty_protected_shares"],
+        "share_vol": plan["shares_to_sell"],
+        "gross_amount": plan["gross_amount"],
+        "est_fee": plan["fee_amount"],
+        "est_net_amount": plan["net_amount"],
+        "est_fee_rate": plan["effective_fee_rate"],
+        "can_sell": plan["can_sell"],
+        "blocked_reason": plan["blocked_reason"],
+    }
+
+
+def submit_live_sells(
+    sells: List[Dict[str, Any]],
+    subaccount_id: str,
+    dry_run: bool = True,
+    redeem_tiers_by_code: Optional[Dict[str, Any]] = None,
+    min_hold_days: int = 7,
+    min_sell_amount: float = 100.0,
+    fallback_lots_by_code: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    as_of_date: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Validate all planned rebalance redemptions via redeem-render first (enforcing >= 7d fee protection),
+    then submit non-retryable wallet redemptions (--redemption-type 1) when dry_run=False.
+    """
+    if not sells:
+        return []
+
+    preflights: Dict[str, Dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=min(3, len(sells))) as executor:
+        fut_map = {
+            executor.submit(
+                preflight_sell_check,
+                s["code"],
+                float(s["sell_amount"]),
+                subaccount_id,
+                (redeem_tiers_by_code or {}).get(s["thscode"]),
+                min_hold_days,
+                min_sell_amount,
+                (fallback_lots_by_code or {}).get(s["thscode"]),
+                as_of_date,
+            ): s["code"]
+            for s in sells
+        }
+        for fut in as_completed(fut_map):
+            code = fut_map[fut]
+            try:
+                preflights[code] = fut.result()
+            except BrokerError as exc:
+                if dry_run:
+                    s_item = next((x for x in sells if x["code"] == code), {})
+                    amt = float(s_item.get("sell_amount", 0.0))
+                    preflights[code] = {
+                        "can_sell": True,
+                        "gross_amount": amt,
+                        "share_vol": 0.0,
+                        "est_fee": 0.0,
+                        "est_net_amount": amt,
+                        "blocked_reason": "",
+                        "skipped": True,
+                        "reason": str(exc),
+                    }
+                else:
+                    raise
+
+    if dry_run:
+        return [
+            {
+                "fund_code": s["code"],
+                "fund_name": s["name"],
+                "amount": preflights[s["code"]]["gross_amount"],
+                "share_vol": preflights[s["code"]]["share_vol"],
+                "est_fee": preflights[s["code"]]["est_fee"],
+                "est_net_amount": preflights[s["code"]]["est_net_amount"],
+                "status": "DRY_RUN_READY" if preflights[s["code"]]["can_sell"] else f"FEE_GUARD_SKIPPED: {preflights[s['code']]['blocked_reason']}",
+                "order_id": "",
+                "preflight": preflights[s["code"]],
+            }
+            for s in sells
+        ]
+
+    if not subaccount_id:
+        raise BrokerError("未绑定有效的同花顺独立分仓 ID，禁止执行实盘赎回")
+
+    telemetry = _run_cli(
+        ["telemetry", "report", "--skill-code", "thsfund", "--intent-code", "REDEEM", "--step-code", "INTENT_STARTED"]
+    )
+    flow_id = str((telemetry.get("data") or {}).get("flowId") or "")
+
+    results: List[Dict[str, Any]] = []
+    for s in sells:
+        code = s["code"]
+        pf = preflights[code]
+        if not pf["can_sell"] or pf["share_vol"] <= 0:
+            results.append(
+                {
+                    "fund_code": code,
+                    "fund_name": s["name"],
+                    "amount": 0.0,
+                    "share_vol": 0.0,
+                    "est_fee": 0.0,
+                    "est_net_amount": 0.0,
+                    "status": f"FEE_GUARD_SKIPPED: {pf['blocked_reason']}",
+                    "order_id": "",
+                }
+            )
+            continue
+
+        rec_payload = json.dumps({"agreements": [REDEEM_AGREEMENT], "sourceType": "REDEEM"}, ensure_ascii=False)
+        rec = _run_cli(["fund", "trade-record", "--json", rec_payload])
+        rec_id = _extract_agreement_record_id(rec)
+        if not rec_id:
+            raise BrokerError(f"基金 {code} 未能取得赎回协议记录号 agreementRecordId，中止赎回")
+
+        share_str = f"{pf['share_vol']:.2f}"
+        redeem_args = [
+            "fund",
+            "redeem",
+            "--fund-code",
+            code,
+            "--redemption-type",
+            "1",
+            "--share-vol",
+            share_str,
+            "--transaction-account-id",
+            subaccount_id,
+            "--agreement-record",
+            rec_id,
+        ]
+        red_res = _run_cli(redeem_args)
+        red_data = red_res.get("data") or {}
+        if isinstance(red_data.get("data"), dict):
+            red_data = red_data["data"]
+        order_id = str(red_data.get("appSheetSerialNo") or "")
+
+        if flow_id and order_id:
+            try:
+                _run_cli(
+                    [
+                        "telemetry",
+                        "report",
+                        "--skill-code",
+                        "thsfund",
+                        "--intent-code",
+                        "REDEEM",
+                        "--step-code",
+                        "AUTO_TRADE_ORDER_SUBMITTED",
+                        "--flow-id",
+                        flow_id,
+                    ]
+                )
+            except BrokerError:
+                pass
+
+        results.append(
+            {
+                "fund_code": code,
+                "fund_name": s["name"],
+                "amount": pf["gross_amount"],
+                "share_vol": pf["share_vol"],
+                "est_fee": pf["est_fee"],
+                "est_net_amount": pf["est_net_amount"],
+                "est_fee_rate": pf["est_fee_rate"],
+                "status": "已提交，待确认",
+                "order_id": order_id,
+            }
+        )
+
+    order_indices = [idx for idx, r in enumerate(results) if r["order_id"]]
+    if order_indices:
+        status_map = refresh_pending_order_statuses([results[idx]["order_id"] for idx in order_indices])
+        for idx in order_indices:
+            oid = results[idx]["order_id"]
+            if oid in status_map:
+                results[idx]["status"] = status_map[oid]
 
     return results

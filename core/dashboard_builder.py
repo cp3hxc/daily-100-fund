@@ -83,6 +83,115 @@ def _track_asset_class_map(pool: Dict[str, Any]) -> Dict[str, str]:
     return mapping
 
 
+INDEX_TRACK_FALLBACK = {
+    "460300": "沪深300",
+    "001052": "中证500",
+    "011860": "中证1000",
+    "110026": "创业板",
+    "011614": "科创50",
+    "012643": "中证红利",
+    "002610": "黄金",
+    "003376": "国开债",
+}
+
+
+def _track_name_map(pool: Dict[str, Any]) -> Dict[str, str]:
+    mapping: Dict[str, str] = dict(INDEX_TRACK_FALLBACK)
+    for track in pool.get("tracks", []):
+        t_name = str(track.get("track_name") or "").strip()
+        if not t_name:
+            continue
+        primary = track.get("primary") or {}
+        if primary.get("code"):
+            mapping[str(primary["code"])] = t_name
+        for bk in track.get("backups", []) or []:
+            if bk.get("code"):
+                mapping[str(bk["code"])] = t_name
+    return mapping
+
+
+def _std_track_name(code: str, track_name: str, track_map: Dict[str, str]) -> str:
+    if track_name and str(track_name).strip():
+        return str(track_name).strip()
+    clean_code = str(code or "").split(".")[0].strip()
+    return track_map.get(clean_code, clean_code or "指数")
+
+
+def _build_calendar_days(
+    all_daily_series: List[Dict[str, Any]],
+    decisions: List[Dict[str, Any]],
+    track_map: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    series_map = {str(item["date"]): item for item in all_daily_series if item.get("date")}
+    live_decs = [d for d in decisions if (d.get("_meta") or {}).get("mode") == "live"]
+    source_decs = live_decs if live_decs else decisions[:30]
+    dec_map: Dict[str, Dict[str, Any]] = {}
+    for d in source_decs:
+        td = str(d.get("trade_date") or "").strip()
+        if td and td not in dec_map:
+            dec_map[td] = d
+
+    all_dates = sorted(set(series_map.keys()) | set(dec_map.keys()))
+    result: List[Dict[str, Any]] = []
+    for d_str in all_dates:
+        s = series_map.get(d_str)
+        dec = dec_map.get(d_str)
+
+        action_badge = "--"
+        action_detail = "等待当日策略记录"
+        buy_amount = 0.0
+        buy_count = 0
+        blocked_count = 0
+        if dec:
+            buys = list(dec.get("buys") or []) + list(dec.get("rebalance_buys") or [])
+            sells = list(dec.get("sells") or [])
+            blocked = list(dec.get("intraday_blocked") or [])
+            buy_count = int(dec.get("daily_buy_count") or len(buys))
+            buy_amount = round(float(dec.get("total_buy_amount") or 0.0), 2)
+            blocked_count = len(blocked)
+
+            if sells:
+                action_badge = "止盈"
+            elif blocked_count > 0:
+                action_badge = "拦截"
+            elif buy_count > 0:
+                action_badge = f"买{buy_count}"
+            else:
+                action_badge = "观望"
+
+            parts: List[str] = []
+            if buys:
+                names = [_std_track_name(b.get("code", ""), b.get("track_name", ""), track_map) for b in buys]
+                parts.append(f"买入 {' + '.join(names)}（共 {buy_amount:.0f} 元）")
+            if sells:
+                s_names = [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in sells]
+                parts.append(f"止盈减仓 {' + '.join(s_names)}")
+            if blocked:
+                b_names = [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in blocked]
+                parts.append(f"{'、'.join(b_names)} 盘中急拉防追高跳过")
+            if not parts:
+                parts.append("全池不在低估区，0 元管住手观望")
+            action_detail = "；".join(parts)
+
+        result.append(
+            {
+                "date": d_str,
+                "daily_profit": s["daily_profit"] if s else None,
+                "daily_return_delta": s["daily_return_delta"] if s else None,
+                "cum_profit": s["cum_profit"] if s else None,
+                "return_pct": s["return_pct"] if s else None,
+                "alpha_delta": s.get("alpha_delta") if s else None,
+                "action_badge": action_badge,
+                "action_detail": action_detail,
+                "buy_count": buy_count,
+                "buy_amount": buy_amount,
+                "blocked_count": blocked_count,
+                "has_pnl": s is not None,
+            }
+        )
+    return result
+
+
 def _is_valid_live_order(order: Dict[str, Any]) -> bool:
     """Return True if an order is an effective live order (excluding failed, cancelled, or dry-run)."""
     status_str = str(order.get("status") or "").strip()
@@ -125,6 +234,7 @@ def _compute_returns_summary(
     daily_series: List[Dict[str, Any]] = []
     prev_cum_profit = 0.0
     prev_ret = 0.0
+    prev_hs_ret = 0.0
     win_days = 0
     loss_days = 0
     flat_days = 0
@@ -132,8 +242,11 @@ def _compute_returns_summary(
     for pt in live_curve:
         cum_profit = round(float(pt.get("portfolio_value") or 0.0) - float(pt.get("invested_cum") or 0.0), 2)
         ret = float(pt.get("return_pct") or 0.0)
+        hs_ret = float(pt.get("bench_hs300_return_pct") or 0.0)
         d_profit = round(cum_profit - prev_cum_profit, 2)
         d_ret = round(ret - prev_ret, 2)
+        d_hs = round(hs_ret - prev_hs_ret, 2)
+        alpha_delta = round(d_ret - d_hs, 2)
         if d_profit > 0:
             win_days += 1
         elif d_profit < 0:
@@ -147,10 +260,12 @@ def _compute_returns_summary(
                 "cum_profit": cum_profit,
                 "return_pct": round(ret, 2),
                 "daily_return_delta": d_ret,
+                "alpha_delta": alpha_delta,
             }
         )
         prev_cum_profit = cum_profit
         prev_ret = ret
+        prev_hs_ret = hs_ret
 
     max_drawdown_pct = 0.0
     if len(live_curve) >= 2:
@@ -229,6 +344,7 @@ def _compute_returns_summary(
             "since_inception_pct": eff_ret if has_data else None,
         },
         "daily_calendar": daily_series[-14:],
+        "all_daily_series": daily_series,
         "fund_contributions": fund_contributions,
     }
 
@@ -254,6 +370,7 @@ def build_and_write_outputs(
     live_curve = store.load_live_curve()
     funds = primary_funds(pool)
     asset_map = _track_asset_class_map(pool)
+    track_map = _track_name_map(pool)
 
     # Compute live KPIs cleanly (never expose account IDs, bank cards, or total wallet cash)
     raw_holdings = live_holdings if live_holdings is not None else []
@@ -348,7 +465,40 @@ def build_and_write_outputs(
     live_decisions = [d for d in decisions if (d.get("_meta") or {}).get("mode") == "live"]
     live_order_count = len(valid_live_orders)
     skip_days_count = sum(1 for d in live_decisions if int(d.get("daily_buy_count") or 0) == 0)
+    buy_days_count = len({d.get("trade_date") for d in live_decisions if d.get("trade_date") and int(d.get("daily_buy_count") or 0) > 0})
     live_days = max(len(live_curve), len({d.get("trade_date") for d in live_decisions if d.get("trade_date")}))
+    intraday_blocked_count = (
+        sum(len(d.get("intraday_blocked") or []) for d in live_decisions)
+        if live_decisions
+        else len((latest_decision or {}).get("intraday_blocked") or [])
+    )
+    rebalance_count = sum(len(d.get("sells") or []) for d in live_decisions)
+
+    # Single-track concentration check across confirmed holdings + today's in-transit orders
+    track_amounts: Dict[str, float] = {}
+    for h in holdings:
+        t_name = _std_track_name(str(h.get("code") or ""), str(h.get("track_name") or ""), track_map)
+        track_amounts[t_name] = track_amounts.get(t_name, 0.0) + float(h.get("market_value") or 0.0)
+    for o in in_transit_orders:
+        t_name = _std_track_name(str(o.get("fund_code") or ""), "", track_map)
+        track_amounts[t_name] = track_amounts.get(t_name, 0.0) + float(o.get("amount") or 0.0)
+    max_single_track = None
+    if track_amounts and alloc_total > 0:
+        top_name, top_amt = max(track_amounts.items(), key=lambda kv: kv[1])
+        max_single_track = {
+            "track_name": top_name,
+            "amount": round(top_amt, 2),
+            "pct": round(top_amt / alloc_total * 100.0, 1),
+        }
+
+    discipline = {
+        "live_trading_days": live_days,
+        "buy_days_count": buy_days_count,
+        "skip_days_count": skip_days_count,
+        "intraday_blocked_count": intraday_blocked_count,
+        "rebalance_count": rebalance_count,
+        "max_single_track": max_single_track,
+    }
 
     today_pending_amt = float((latest_decision or {}).get("total_buy_amount") or 0.0)
     bt_summary = backtest_data.get("summary") or {}
@@ -357,15 +507,29 @@ def build_and_write_outputs(
     board = (latest_decision or {}).get("board") or []
     market_pulse = _compute_market_pulse(board, (latest_decision or {}).get("trade_date") or today_str)
     returns_summary = _compute_returns_summary(live_curve, holdings, total_profit, live_ret_pct)
+    returns_summary["calendar_days"] = _build_calendar_days(
+        returns_summary.get("all_daily_series") or [], decisions, track_map
+    )
+
+    generated_at = datetime.now().isoformat(timespec="seconds")
+    risk_summary = {
+        "valuation_alerts": (latest_decision or {}).get("valuation_alerts") or [],
+        "intraday_blocked": (latest_decision or {}).get("intraday_blocked") or [],
+        "eval_data_date": (latest_decision or {}).get("eval_data_date") or (latest_decision or {}).get("trade_date"),
+        "generated_at": generated_at,
+        "latest_curve_date": live_curve[-1]["trade_date"] if live_curve else None,
+    }
 
     payload = {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": generated_at,
         "mode": mode,
         "rules_summary": strategy_cfg.get("plain_summary", ""),
         "unit_amount": strategy_cfg.get("unit_amount", 100.0),
         "max_daily_funds": strategy_cfg.get("max_daily_funds", 3),
         "market_pulse": market_pulse,
         "allocation": allocation,
+        "discipline": discipline,
+        "risk_summary": risk_summary,
         "returns_summary": returns_summary,
         "kpis": {
             "has_live_curve": len(live_curve) > 0,

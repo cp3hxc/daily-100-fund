@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
 from core.config import config_hash, primary_funds
+from core.fees import calc_fifo_redemption
 from core.store import Store
 from core.strategy import compute_fund_metrics, evaluate_day
 
@@ -61,10 +62,18 @@ def run_or_load_backtest(
     if len(bt_dates) < 10:
         bt_dates = common_dates[ma_window:]
 
-    shares = {f["thscode"]: 0.0 for f in funds}
+    lots: Dict[str, List[Dict[str, Any]]] = {f["thscode"]: [] for f in funds}
+    tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in funds}
+    settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in funds}
+    min_hold_days = int(strategy_cfg.get("rebalance_min_hold_days", 7))
+    min_sell_amount = float(strategy_cfg.get("rebalance_min_sell_amount", 100.0))
+    trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
+
     last_rebal_idx = {f["thscode"]: -999 for f in funds}
+    pending_by_day: Dict[int, float] = {}
     pending_rebal_cash = 0.0
     invested_cum = 0.0
+    total_redeem_fees = 0.0
 
     b_hs300_shares = 0.0
     b_hs300_cost = 0.0
@@ -76,9 +85,12 @@ def run_or_load_backtest(
     series = []
 
     for i, d in enumerate(bt_dates):
+        pending_rebal_cash += pending_by_day.pop(i, 0.0)
         metrics_map = {}
         holdings_val = {}
         gap_days = {}
+        elig_sell_val = {}
+        fee_rate_est = {}
         for f in funds:
             c = f["thscode"]
             metrics_map[c] = compute_fund_metrics(
@@ -89,8 +101,20 @@ def run_or_load_backtest(
                 ma_window=ma_window,
                 use_pe5y=bool(f.get("has_pe5y", True)),
             )
-            holdings_val[c] = shares[c] * navs[c][d]
+            tot_sh = sum(float(lt["shares"]) for lt in lots[c])
+            holdings_val[c] = tot_sh * navs[c][d]
             gap_days[c] = i - last_rebal_idx[c]
+            preview = calc_fifo_redemption(
+                lots=lots[c],
+                target_amount=round(holdings_val[c] * trim_ratio, 2),
+                nav=navs[c][d],
+                redeem_tiers=tiers_by_code.get(c),
+                min_hold_days=min_hold_days,
+                min_sell_amount=min_sell_amount,
+                as_of_date=d,
+            )
+            elig_sell_val[c] = preview["eligible_value"]
+            fee_rate_est[c] = preview["effective_fee_rate"]
 
         dec = evaluate_day(
             trade_date=d,
@@ -100,29 +124,41 @@ def run_or_load_backtest(
             last_rebal_gap_days=gap_days,
             pending_rebal_cash=pending_rebal_cash,
             cfg=strategy_cfg,
+            eligible_sell_value=elig_sell_val,
+            expected_sell_fee_rates=fee_rate_est,
         )
 
-        # Process sells (proceeds settle into pending_rebal_cash for next day)
-        new_proceeds = 0.0
+        # Process sells with FIFO >= min_hold_days guard, tiered fees, and T+2/T+3 settlement
         for s in dec["sells"]:
             c = s["thscode"]
-            sell_val = min(s["sell_amount"], shares[c] * navs[c][d])
-            shares[c] -= sell_val / navs[c][d]
-            new_proceeds += sell_val
+            res = calc_fifo_redemption(
+                lots=lots[c],
+                target_amount=s["sell_amount"],
+                nav=navs[c][d],
+                redeem_tiers=tiers_by_code.get(c),
+                min_hold_days=min_hold_days,
+                min_sell_amount=min_sell_amount,
+                as_of_date=d,
+            )
+            if not res["can_sell"]:
+                continue
+            lots[c] = res["remaining_lots"]
+            total_redeem_fees += res["fee_amount"]
+            settle_idx = i + settle_days_by_code.get(c, 2)
+            pending_by_day[settle_idx] = pending_by_day.get(settle_idx, 0.0) + res["net_amount"]
             last_rebal_idx[c] = i
             rebal_count += 1
 
         # Process buys (daily budget + settled rebalance rotation)
         for b in dec["buys"]:
             c = b["thscode"]
-            shares[c] += b["amount"] / navs[c][d]
+            lots[c].append({"buy_date": d, "shares": b["amount"] / navs[c][d]})
 
         for rb in dec["rebalance_buys"]:
             c = rb["thscode"]
-            shares[c] += rb["amount"] / navs[c][d]
+            lots[c].append({"buy_date": d, "shares": rb["amount"] / navs[c][d]})
             pending_rebal_cash -= rb["amount"]
 
-        pending_rebal_cash += new_proceeds
         daily_new = float(dec["daily_new_cash"])
         invested_cum += daily_new
         day_buckets[str(min(3, int(dec["daily_buy_count"])))] += 1
@@ -135,7 +171,12 @@ def run_or_load_backtest(
             for f in funds:
                 b_eq_shares[f["thscode"]] += per_fund / navs[f["thscode"]][d]
 
-        strat_val = sum(shares[f["thscode"]] * navs[f["thscode"]][d] for f in funds) + pending_rebal_cash
+        in_transit_rebal = sum(pending_by_day.values())
+        strat_val = (
+            sum(sum(float(lt["shares"]) for lt in lots[f["thscode"]]) * navs[f["thscode"]][d] for f in funds)
+            + pending_rebal_cash
+            + in_transit_rebal
+        )
         hs300_val = b_hs300_shares * navs[bench_code][d]
         eq_val = sum(b_eq_shares[f["thscode"]] * navs[f["thscode"]][d] for f in funds)
 
@@ -175,6 +216,7 @@ def run_or_load_backtest(
         "avg_daily_invest": round(last.get("invested", 0.0) / max(1, len(bt_dates)), 1),
         "day_buckets": day_buckets,
         "rebalance_count": rebal_count,
+        "total_redeem_fees": round(total_redeem_fees, 2),
     }
     store.save_backtest_cache(cfg_h, latest_date, summary, series)
     return {"cfg_hash": cfg_h, "as_of_date": latest_date, "summary": summary, "series": series}

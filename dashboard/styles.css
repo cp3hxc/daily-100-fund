@@ -1795,6 +1795,688 @@ body.compact-card .perf-stats-grid {
   }
 }
 
+/* ================= v2.0 视图切换、风控条、纪律卡、月度盈亏日历与对账抽屉（纯浅色暖纸主题） ================= */
+.view-toggle-group {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.view-toggle-group .studio-btn.is-active[data-view-mode="public"] {
+  background: var(--red);
+  color: #FFFFFF;
+}
+
+.risk-strip-wrap {
+  max-width: 1160px;
+  margin: 14px auto 0;
+  padding: 0 20px;
+}
+
+.risk-strip-wrap[hidden] {
+  display: none !important;
+}
+
+.risk-strip-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  font-size: 12.5px;
+}
+
+.risk-strip-inner.has-warn {
+  background: var(--amber-soft);
+  border-color: rgba(180, 83, 9, 0.28);
+}
+
+.risk-strip-inner.is-clean {
+  background: var(--teal-soft);
+  border-color: rgba(15, 118, 110, 0.2);
+}
+
+.risk-strip-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.risk-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.risk-badge.is-warn {
+  background: rgba(180, 83, 9, 0.16);
+  color: var(--amber);
+}
+
+.risk-badge.is-ok {
+  background: rgba(15, 118, 110, 0.14);
+  color: var(--teal);
+}
+
+.risk-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--ink);
+}
+
+.risk-item {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.risk-freshness {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--line);
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.fresh-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--teal);
+  flex-shrink: 0;
+}
+
+/* 公开出图视图 & 纯净截图隐藏私密与风控元素 */
+body.public-view .risk-strip-wrap,
+body.public-view .private-drawer,
+body.public-view .workbench-only,
+body.shot-mode .risk-strip-wrap,
+body.shot-mode .workbench-only,
+body.focus-mode .risk-strip-wrap {
+  display: none !important;
+}
+
+body.shot-mode .private-drawer:not(.has-focused-card),
+body.focus-mode .private-drawer:not(.has-focused-card) {
+  display: none !important;
+}
+
+body.shot-mode .private-drawer.has-focused-card .drawer-bar,
+body.focus-mode .private-drawer.has-focused-card .drawer-bar {
+  display: none !important;
+}
+
+body.shot-mode .private-drawer.has-focused-card,
+body.focus-mode .private-drawer.has-focused-card {
+  border: none;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+body.shot-mode .private-drawer.has-focused-card .drawer-card.is-focused,
+body.focus-mode .private-drawer.has-focused-card .drawer-card.is-focused {
+  display: block !important;
+}
+
+/* 发车海报卡：防追高轻提示 */
+.poster-blocked-note {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  color: var(--amber);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.poster-blocked-tag {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(180, 83, 9, 0.14);
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+/* 攻防仓位 & 策略纪律卡 (#card-discipline) */
+.card-discipline {
+  display: flex;
+  flex-direction: column;
+}
+
+#disciplineContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 12px;
+}
+
+.conc-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 11px 13px;
+}
+
+.conc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.conc-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  margin-top: 6px;
+  color: var(--ink);
+}
+
+.conc-bar {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: #EAE7DF;
+  margin-top: 7px;
+  overflow: hidden;
+}
+
+.conc-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--teal);
+}
+
+.conc-fill.is-warn {
+  background: var(--red);
+}
+
+.conc-limit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--red);
+  opacity: 0.75;
+}
+
+.discipline-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.disc-kpi {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+
+.disc-kpi.is-primary {
+  background: var(--navy-soft);
+  border-color: rgba(31, 58, 95, 0.22);
+}
+
+.disc-kpi.is-amber {
+  background: var(--amber-soft);
+  border-color: rgba(180, 83, 9, 0.26);
+}
+
+.disc-kpi-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.disc-kpi-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink);
+  margin-top: 2px;
+  line-height: 1.25;
+}
+
+.disc-kpi.is-primary .disc-kpi-val {
+  color: var(--navy-deep);
+}
+
+.disc-kpi.is-amber .disc-kpi-val {
+  color: var(--amber);
+}
+
+.disc-kpi-val span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* 估值水位表：急拉跳过态 & 跳变核查微标 */
+.radar-row.is-blocked {
+  background: var(--amber-soft);
+  border-color: rgba(180, 83, 9, 0.25);
+}
+
+.action-pill.is-blocked {
+  background: rgba(180, 83, 9, 0.14);
+  color: var(--amber);
+  border: 1px solid rgba(180, 83, 9, 0.3);
+}
+
+.jump-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  white-space: nowrap;
+}
+
+/* 月度「盈亏 + 发车」双维度日历 (#card-calendar) */
+.card-calendar {
+  display: flex;
+  flex-direction: column;
+}
+
+#calendarContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.cal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.cal-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cal-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 2px 4px;
+}
+
+.cal-nav-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cal-nav-btn:hover:not(:disabled) {
+  background: #FFFFFF;
+}
+
+.cal-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cal-month-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--navy-deep);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.cal-metric-toggle {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.cal-metric-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cal-metric-btn.is-active {
+  background: #FFFFFF;
+  color: var(--navy-deep);
+  box-shadow: 0 1px 3px rgba(21, 41, 69, 0.08);
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cal-day-cell {
+  appearance: none;
+  font-family: inherit;
+  text-align: left;
+  border-radius: 10px;
+  padding: 6px 7px;
+  min-height: 56px;
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+button.cal-day-cell {
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+button.cal-day-cell:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(21, 41, 69, 0.08);
+}
+
+.cal-day-cell.is-pad {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--line-soft);
+}
+
+.cal-day-cell.is-idle {
+  background: var(--surface-soft);
+  border-color: var(--line-soft);
+  color: var(--muted);
+}
+
+.cal-day-cell.is-pending {
+  background: var(--amber-soft);
+  border-color: rgba(180, 83, 9, 0.24);
+  color: var(--amber);
+}
+
+.cal-day-cell.is-win {
+  background: var(--red-soft);
+  border-color: rgba(219, 33, 66, 0.26);
+  color: var(--red);
+}
+
+.cal-day-cell.is-loss {
+  background: var(--teal-soft);
+  border-color: rgba(15, 118, 110, 0.26);
+  color: var(--teal);
+}
+
+.cal-day-cell.is-flat {
+  background: var(--navy-soft);
+  border-color: rgba(31, 58, 95, 0.18);
+  color: var(--navy);
+}
+
+.cal-day-cell.is-selected {
+  box-shadow: 0 0 0 2px var(--navy);
+}
+
+.cal-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.cal-day-num {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.cal-day-cell.is-idle .cal-day-num {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cal-act-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.cal-act-badge.is-buy {
+  background: rgba(219, 33, 66, 0.15);
+  color: var(--red);
+}
+
+.cal-act-badge.is-block {
+  background: rgba(180, 83, 9, 0.18);
+  color: var(--amber);
+}
+
+.cal-act-badge.is-sell {
+  background: rgba(15, 118, 110, 0.16);
+  color: var(--teal);
+}
+
+.cal-act-badge.is-skip {
+  background: rgba(100, 116, 139, 0.14);
+  color: var(--slate);
+}
+
+.cal-day-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-detail-strip {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.cal-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  color: var(--ink);
+}
+
+.cal-detail-desc {
+  margin-top: 3px;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.cal-summary-strip {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* 精简实盘收益卡 (#card-returns) */
+.card-returns {
+  display: flex;
+  flex-direction: column;
+}
+
+#returnsContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.ret-kpis-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.period-strip.period-strip-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+body.compact-card .period-strip.period-strip-5 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 底部个人对账区抽屉 (#privateDrawer) */
+.private-drawer {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 18px 18px;
+  box-shadow: 0 2px 10px rgba(21, 41, 69, 0.03);
+}
+
+.drawer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+
+.drawer-tabs {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 4px;
+}
+
+.drawer-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.drawer-tab.is-active {
+  background: var(--navy);
+  color: #FFFFFF;
+}
+
+.drawer-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.drawer-card {
+  display: none;
+  border: none;
+  box-shadow: none;
+  padding: 4px 2px 0;
+  border-radius: 0;
+}
+
+.drawer-card.is-active {
+  display: block;
+}
+
+body.compact-card .cal-day-cell {
+  min-height: 48px;
+  padding: 5px 4px;
+}
+
+body.compact-card .cal-act-badge {
+  display: none;
+}
+
 .page-footer {
   max-width: 1160px;
   margin: 0 auto 28px;

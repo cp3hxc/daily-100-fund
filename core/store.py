@@ -249,7 +249,7 @@ class Store:
 
     def list_orders(self, limit: int = 50) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT trade_date, fund_code, fund_name, side, amount, status, order_id, created_at "
+            "SELECT trade_date, fund_code, fund_name, side, amount, status, order_id, raw_json, created_at "
             "FROM orders ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -285,9 +285,108 @@ class Store:
 
     def last_rebalance_dates(self) -> Dict[str, str]:
         rows = self.conn.execute(
-            "SELECT fund_code, MAX(trade_date) AS d FROM orders WHERE side = 'SELL' AND status != 'FAILED' GROUP BY fund_code"
+            """
+            SELECT fund_code, MAX(trade_date) AS d
+            FROM orders
+            WHERE side = 'SELL'
+              AND UPPER(COALESCE(status, '')) NOT IN ('FAILED', 'DRY_RUN_READY')
+              AND status NOT LIKE '%失败%'
+              AND status NOT LIKE '%撤单%'
+            GROUP BY fund_code
+            """
         ).fetchall()
         return {r["fund_code"]: r["d"] for r in rows if r["d"]}
+
+    @staticmethod
+    def _is_valid_order_row(row: Dict[str, Any]) -> bool:
+        st = str(row.get("status") or "").strip()
+        up = st.upper()
+        return up not in ("FAILED", "DRY_RUN_READY") and "失败" not in st and "撤单" not in st
+
+    @staticmethod
+    def _is_confirmed_order_row(row: Dict[str, Any]) -> bool:
+        st = str(row.get("status") or "").strip()
+        return st.upper() == "CONFIRMED" or "确认成功" in st
+
+    def available_settled_rebalance_cash(
+        self,
+        as_of_date: str,
+        settle_days_by_code: Dict[str, int],
+        trading_dates: Optional[List[str]] = None,
+    ) -> float:
+        """Compute settled net proceeds from confirmed SELLs minus already-used rebalance_rotation BUYs."""
+        orders = self.list_orders(limit=10000)
+        as_of_dt = datetime.strptime(as_of_date, "%Y-%m-%d")
+        date_pos = {d: idx for idx, d in enumerate(trading_dates)} if trading_dates else {}
+        as_of_pos = date_pos.get(as_of_date)
+
+        settled_proceeds = 0.0
+        rotated_spent = 0.0
+        for row in orders:
+            if not self._is_valid_order_row(row):
+                continue
+            side = str(row.get("side") or "").upper()
+            try:
+                raw = json.loads(row.get("raw_json") or "{}")
+            except (TypeError, ValueError):
+                raw = {}
+
+            if side == "SELL" and self._is_confirmed_order_row(row):
+                td = str(row.get("trade_date") or "")
+                thscode = f"{row['fund_code']}.OF"
+                need_days = int(settle_days_by_code.get(thscode, settle_days_by_code.get(row["fund_code"], 2)))
+                if td in date_pos and as_of_pos is not None:
+                    settled = (as_of_pos - date_pos[td]) >= need_days
+                elif td:
+                    td_dt = datetime.strptime(td, "%Y-%m-%d")
+                    settled = (as_of_dt - td_dt).days >= max(need_days, 2)
+                else:
+                    settled = False
+                if settled:
+                    net_amt = raw.get("est_net_amount")
+                    settled_proceeds += float(net_amt if net_amt is not None else (row.get("amount") or 0.0))
+            elif side == "BUY" and raw.get("source") == "rebalance_rotation":
+                rotated_spent += float(row.get("amount") or 0.0)
+
+        return round(max(0.0, settled_proceeds - rotated_spent), 2)
+
+    def confirmed_buy_lots_by_code(
+        self,
+        nav_series_by_code: Dict[str, Dict[str, float]],
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """Reconstruct FIFO share lots per fund from confirmed BUY/SELL orders as a broker fallback."""
+        orders = list(reversed(self.list_orders(limit=10000)))
+        lots: Dict[str, List[Dict[str, Any]]] = {}
+        for row in orders:
+            if not self._is_valid_order_row(row) or not self._is_confirmed_order_row(row):
+                continue
+            code = str(row.get("fund_code") or "")
+            thscode = f"{code}.OF"
+            td = str(row.get("trade_date") or "")
+            nav_map = nav_series_by_code.get(thscode) or {}
+            nav = float(nav_map.get(td) or (nav_map[max(nav_map.keys())] if nav_map else 0.0))
+            try:
+                raw = json.loads(row.get("raw_json") or "{}")
+            except (TypeError, ValueError):
+                raw = {}
+            side = str(row.get("side") or "").upper()
+            if side == "BUY" and nav > 0:
+                lots.setdefault(thscode, []).append(
+                    {"buy_date": td, "shares": float(row.get("amount") or 0.0) / nav}
+                )
+            elif side == "SELL":
+                sell_sh = float(raw.get("share_vol") or ((float(row.get("amount") or 0.0) / nav) if nav > 0 else 0.0))
+                rem = []
+                for lt in lots.get(thscode, []):
+                    if sell_sh > 1e-9:
+                        take = min(lt["shares"], sell_sh)
+                        sell_sh -= take
+                        if lt["shares"] - take > 1e-9:
+                            rem.append({"buy_date": lt["buy_date"], "shares": lt["shares"] - take})
+                    else:
+                        rem.append(lt)
+                lots[thscode] = rem
+        return lots
 
     def get_latest_live_curve_point(self) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(

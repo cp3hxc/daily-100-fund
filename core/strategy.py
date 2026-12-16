@@ -12,6 +12,7 @@ def compute_fund_metrics(
     intraday_pct: Optional[float] = None,
     use_pe5y: bool = True,
     pe5y_max_jump: float = 30.0,
+    pe5y_jump_alert: float = 15.0,
 ) -> Optional[Dict[str, Any]]:
     """Compute valuation percentile and 60-day MA bias for one fund on target_date."""
     if target_date not in nav_series:
@@ -46,18 +47,25 @@ def compute_fund_metrics(
                     break
 
     prev_pe5y = None
+    pe5y_delta = None
     pe5y_anomaly = False
+    pe5y_jump_alert_triggered = False
     if use_pe5y and pe5y is not None and pe5y_date_idx is not None:
+        raw_pe5y = pe5y
         for j in range(pe5y_date_idx - 1, max(-1, pe5y_date_idx - 10), -1):
             d_prev = ordered_dates[j]
             if d_prev in pe5y_series:
                 prev_pe5y = pe5y_series[d_prev]
                 break
-        if prev_pe5y is not None and abs(pe5y - prev_pe5y) > pe5y_max_jump:
-            pe5y_anomaly = True
-            if pe5y < prev_pe5y - pe5y_max_jump:
-                # Suppress suspicious sudden cliff-drop glitch so strategy falls back to 60-day MA bias
-                pe5y = None
+        if prev_pe5y is not None:
+            pe5y_delta = round(raw_pe5y - prev_pe5y, 2)
+            if abs(pe5y_delta) > pe5y_jump_alert:
+                pe5y_jump_alert_triggered = True
+            if abs(pe5y_delta) > pe5y_max_jump:
+                pe5y_anomaly = True
+                if raw_pe5y < prev_pe5y - pe5y_max_jump:
+                    # Suppress suspicious sudden cliff-drop glitch so strategy falls back to 60-day MA bias
+                    pe5y = None
 
     return {
         "last_nav": round(last_nav, 4),
@@ -66,6 +74,8 @@ def compute_fund_metrics(
         "bias60_pct": round(bias60_pct, 2),
         "pe5y": round(pe5y, 2) if pe5y is not None else None,
         "pe5y_prev": round(prev_pe5y, 2) if prev_pe5y is not None else None,
+        "pe5y_delta": pe5y_delta,
+        "pe5y_jump_alert": pe5y_jump_alert_triggered,
         "pe5y_anomaly": pe5y_anomaly,
         "intraday_pct": round(intraday_pct, 2) if intraday_pct is not None else None,
     }
@@ -113,6 +123,8 @@ def evaluate_day(
     last_rebal_gap_days: Dict[str, int],
     pending_rebal_cash: float,
     cfg: Dict[str, Any],
+    eligible_sell_value: Optional[Dict[str, float]] = None,
+    expected_sell_fee_rates: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """
     Pure strategy evaluation for one trading day.
@@ -137,9 +149,12 @@ def evaluate_day(
     }
     def_weight = sum(weights.get(f["thscode"], 0.0) for f in funds if f["asset_class"] in ("gold", "bond"))
 
-    # 1. Check Rebalance Sells
+    # 1. Check Rebalance Sells (FIFO >= 7-day penalty-free guard when eligible_sell_value provided)
     reb_bias_th = float(cfg.get("equity_bias60_rebalance_threshold", 10.0))
+    min_hold_days = int(cfg.get("rebalance_min_hold_days", 7))
+    min_sell_amt = float(cfg.get("rebalance_min_sell_amount", 100.0))
     sells = []
+    blocked_sells = []
     for f in funds:
         if f["asset_class"] != "equity":
             continue
@@ -160,7 +175,31 @@ def evaluate_day(
             and m["bias60_pct"] > 2.0
         )
         if over_pe or over_bias or over_wt:
-            sell_amt = round(val * float(cfg["rebalance_trim_ratio"]), 2)
+            raw_sell_amt = round(val * float(cfg["rebalance_trim_ratio"]), 2)
+            fee_guard_applied = False
+            sell_amt = raw_sell_amt
+            if eligible_sell_value is not None and code in eligible_sell_value:
+                avail_elig = round(max(0.0, float(eligible_sell_value[code])), 2)
+                if avail_elig < raw_sell_amt:
+                    fee_guard_applied = True
+                sell_amt = min(raw_sell_amt, avail_elig)
+                if sell_amt < max(1.0, min_sell_amt):
+                    blocked_sells.append(
+                        {
+                            "thscode": code,
+                            "code": f["code"],
+                            "name": f["name"],
+                            "track_name": f["track_name"],
+                            "target_amount": raw_sell_amt,
+                            "eligible_value": avail_elig,
+                            "reason": f"触发减仓但满{min_hold_days}天免惩罚费可用仅{avail_elig:.2f}元（不足{min_sell_amt:.0f}元起卖），暂缓减仓规避1.5%惩罚费",
+                        }
+                    )
+                    continue
+
+            fee_rate = float((expected_sell_fee_rates or {}).get(code, 0.0))
+            est_fee = round(sell_amt * fee_rate, 2)
+            est_net = round(max(0.0, sell_amt - est_fee), 2)
             if over_pe:
                 reason = (
                     f"近5年PE分位升至{m['pe5y']:.1f}%（高于{cfg['rebalance_pe_threshold']:.0f}%），"
@@ -176,6 +215,13 @@ def evaluate_day(
                     f"单只占总仓位已达{weights[code]*100:.1f}%（超{cfg['rebalance_weight_threshold']*100:.0f}%上限），"
                     f"减仓{int(cfg['rebalance_trim_ratio']*100)}%防单只过重"
                 )
+            if eligible_sell_value is not None and code in eligible_sell_value:
+                fee_note = f"仅卖满{min_hold_days}天份额规避1.5%惩罚费"
+                if fee_rate > 0:
+                    fee_note += f"（预估赎回费率{fee_rate*100:.2f}%，约{est_fee:.2f}元）"
+                else:
+                    fee_note += "（预估0赎回费）"
+                reason = f"{reason}；{fee_note}"
             sells.append(
                 {
                     "thscode": code,
@@ -184,15 +230,23 @@ def evaluate_day(
                     "track_name": f["track_name"],
                     "sell_amount": sell_amt,
                     "sell_ratio": float(cfg["rebalance_trim_ratio"]),
+                    "est_fee_rate": round(fee_rate, 4),
+                    "est_fee": est_fee,
+                    "est_net_amount": est_net,
+                    "fee_guard_applied": fee_guard_applied,
                     "reason": reason,
                 }
             )
 
-    # 2. Rank Equity Candidates
+    # 2. Rank Equity Candidates (with intraday anti-chasing guard & dip preference)
     buy_bias_th = float(cfg.get("equity_bias60_buy_threshold", -3.0))
     strong_bias_th = float(cfg.get("equity_bias60_strong_threshold", -6.0))
     max_eq_bias = float(cfg["max_bias60_pct"]["equity"])
+    max_intraday = float(cfg.get("max_intraday_buy_pct", 2.0))
+    dip_bonus_th = float(cfg.get("intraday_dip_bonus_pct", -1.5))
     eq_cands = []
+    intraday_blocked = []
+    intraday_blocked_codes = set()
     for f in funds:
         if f["asset_class"] != "equity":
             continue
@@ -203,19 +257,46 @@ def evaluate_day(
         if total_val >= float(cfg["weight_cap_min_total_val"]) and weights[code] >= float(cfg["single_equity_weight_cap"]):
             continue
         use_pe = bool(f.get("has_pe5y", True))
+        val_ok = False
+        base_score = 0.0
         if use_pe:
             if m["pe5y"] is None:
                 continue
             if m["pe5y"] < float(cfg["equity_pe_buy_threshold"]) and m["bias60_pct"] <= max_eq_bias:
-                eq_cands.append((m["pe5y"], m["bias60_pct"], f, m, True))
+                val_ok = True
+                base_score = float(m["pe5y"])
         else:
             if m["bias60_pct"] < buy_bias_th and m["bias60_pct"] <= max_eq_bias:
-                score = max(
-                    0.0,
-                    50.0 + (m["bias60_pct"] - buy_bias_th) * (15.0 / max(0.5, buy_bias_th - strong_bias_th)),
+                val_ok = True
+                base_score = round(
+                    max(
+                        0.0,
+                        50.0 + (m["bias60_pct"] - buy_bias_th) * (15.0 / max(0.5, buy_bias_th - strong_bias_th)),
+                    ),
+                    4,
                 )
-                eq_cands.append((round(score, 4), m["bias60_pct"], f, m, False))
-    eq_cands.sort(key=lambda x: (x[0], x[1]))
+        if not val_ok:
+            continue
+
+        intraday = m.get("intraday_pct")
+        if intraday is not None and float(intraday) > max_intraday:
+            intraday_blocked_codes.add(code)
+            intraday_blocked.append(
+                {
+                    "thscode": code,
+                    "code": f["code"],
+                    "track_name": f["track_name"],
+                    "intraday_pct": round(float(intraday), 2),
+                    "threshold": max_intraday,
+                    "reason": f"{f['track_name']}盘中急拉{float(intraday):+.2f}%（超+{max_intraday:.1f}%防追高红线），今日跳过不追",
+                }
+            )
+            continue
+
+        dip_bonus = 5.0 if (intraday is not None and float(intraday) <= dip_bonus_th) else 0.0
+        rank_score = round(base_score - dip_bonus, 4)
+        eq_cands.append((rank_score, base_score, m["bias60_pct"], f, m, use_pe))
+    eq_cands.sort(key=lambda x: (x[0], x[2]))
 
     # 3. Rank Defensive Candidates (Gold / Bond)
     def_cands = []
@@ -235,7 +316,7 @@ def evaluate_day(
     buys = []
     picked_codes = set()
     if eq_cands:
-        _, _, f1, m1, use_pe1 = eq_cands[0]
+        _, _, _, f1, m1, use_pe1 = eq_cands[0]
         r1 = (
             f"全池估值最便宜（近5年PE分位{m1['pe5y']:.1f}%，低于50%低估线），且60日均线偏离{m1['bias60_pct']:+.2f}%未追高"
             if use_pe1
@@ -255,8 +336,8 @@ def evaluate_day(
         )
         picked_codes.add(f1["thscode"])
 
-        if len(eq_cands) >= 2 and eq_cands[1][0] < float(cfg["equity_pe_strong_threshold"]):
-            _, _, f2, m2, use_pe2 = eq_cands[1]
+        if len(eq_cands) >= 2 and eq_cands[1][1] < float(cfg["equity_pe_strong_threshold"]):
+            _, _, _, f2, m2, use_pe2 = eq_cands[1]
             r2 = (
                 f"第二低估且处于深度便宜区（近5年PE分位{m2['pe5y']:.1f}%，低于35%线），60日偏离{m2['bias60_pct']:+.2f}%，顺势加买1份"
                 if use_pe2
@@ -303,7 +384,7 @@ def evaluate_day(
     rebalance_buys = []
     rebal_units = int(pending_rebal_cash // unit)
     if rebal_units > 0:
-        targets = [f for f in ([x[2] for x in eq_cands] + [x[1] for x in def_cands])]
+        targets = [f for f in ([x[3] for x in eq_cands] + [x[1] for x in def_cands])]
         if not targets:
             targets = [f for f in funds if f["asset_class"] == "bond"] or funds[:1]
         alloc_map: Dict[str, Dict[str, Any]] = {}
@@ -324,8 +405,9 @@ def evaluate_day(
             alloc_map[c]["amount"] += unit
         rebalance_buys = list(alloc_map.values())
 
-    # 6. Full 8-fund status table for explainability
+    # 6. Full 8-fund status table & valuation jump alerts for explainability
     board = []
+    valuation_alerts = []
     for f in funds:
         c = f["thscode"]
         m = metrics_by_code.get(c) or {}
@@ -337,8 +419,32 @@ def evaluate_day(
             today_action = "买入 100 元"
         elif any(s["thscode"] == c for s in sells):
             today_action = "高估减仓 20%"
+        elif c in intraday_blocked_codes:
+            today_action = "盘中急拉跳过"
         else:
             today_action = "观望"
+
+        pe_delta = m.get("pe5y_delta")
+        jump_alert = bool(m.get("pe5y_jump_alert", False))
+        pe_anomaly = bool(m.get("pe5y_anomaly", False))
+        if jump_alert or pe_anomaly:
+            severity = "CRITICAL" if (pe_anomaly or (pe_delta is not None and abs(float(pe_delta)) > 30.0)) else "WARNING"
+            delta_str = f"{float(pe_delta):+.1f}pct" if pe_delta is not None else "大幅突变"
+            prev_str = f"{m.get('pe5y_prev')}%" if m.get("pe5y_prev") is not None else "N/A"
+            cur_str = f"{pe}%" if pe is not None else "已熔断回退均线"
+            valuation_alerts.append(
+                {
+                    "thscode": c,
+                    "code": f["code"],
+                    "track_name": f["track_name"],
+                    "pe5y_prev": m.get("pe5y_prev"),
+                    "pe5y": pe,
+                    "pe5y_delta": pe_delta,
+                    "severity": severity,
+                    "reason": f"{f['track_name']}近5年PE分位单日跳变{delta_str}（{prev_str} → {cur_str}），请核查是否指数调仓或数据源异常",
+                }
+            )
+
         board.append(
             {
                 "code": f["code"],
@@ -348,8 +454,11 @@ def evaluate_day(
                 "asset_class": f["asset_class"],
                 "valuation_mode": "pe5y" if (f["asset_class"] == "equity" and use_pe) else "bias60",
                 "pe5y": pe,
+                "pe5y_delta": pe_delta,
+                "pe5y_jump_alert": jump_alert,
                 "bias60_pct": bias,
                 "intraday_pct": m.get("intraday_pct"),
+                "intraday_blocked": c in intraday_blocked_codes,
                 "status_label": label,
                 "current_weight_pct": round(weights.get(c, 0.0) * 100.0, 1),
                 "today_action": today_action,
@@ -377,6 +486,9 @@ def evaluate_day(
         "buys": buys,
         "rebalance_buys": rebalance_buys,
         "sells": sells,
+        "blocked_sells": blocked_sells,
+        "intraday_blocked": intraday_blocked,
+        "valuation_alerts": valuation_alerts,
         "board": board,
         "portfolio_context": {
             "total_value_before": round(total_val, 2),

@@ -180,6 +180,8 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
         "already_executed": bool(res.get("already_executed", False)),
         "preserved_live_record": bool(res.get("preserved_live_record", False)),
         "headline": decision.get("headline", ""),
+        "valuation_alerts": decision.get("valuation_alerts", []),
+        "intraday_blocked": decision.get("intraday_blocked", []),
         "orders": orders,
         "daily_report": outputs.get("daily_report", ""),
         "dashboard_json": outputs.get("dashboard", ""),

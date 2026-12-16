@@ -11,8 +11,10 @@ from core.broker_ths import (
     BrokerError,
     check_health,
     fetch_subaccount_holdings,
+    preflight_sell_check,
     refresh_pending_order_statuses,
     submit_live_buys,
+    submit_live_sells,
 )
 from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds
 from core.dashboard_builder import build_and_write_outputs
@@ -230,7 +232,48 @@ def run_trade_pipeline(
                 ma_window=ma_window,
                 intraday_pct=intraday_pct,
                 use_pe5y=bool(f.get("has_pe5y", True)),
+                pe5y_jump_alert=float(strategy_cfg.get("pe5y_jump_alert_pct", 15.0)),
             )
+
+        tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in funds}
+        settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in funds}
+        min_hold_days = int(strategy_cfg.get("rebalance_min_hold_days", 7))
+        min_sell_amt = float(strategy_cfg.get("rebalance_min_sell_amount", 100.0))
+        min_reb_val = float(strategy_cfg.get("rebalance_min_holding_val", 1000.0))
+        trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
+        cooldown_days = int(strategy_cfg.get("rebalance_cooldown_days", 15))
+
+        fallback_lots = store.confirmed_buy_lots_by_code(navs)
+        eligible_sell_val: Dict[str, float] = {}
+        expected_sell_fee_rates: Dict[str, float] = {}
+        for f in funds:
+            if f["asset_class"] != "equity":
+                continue
+            c = f["thscode"]
+            val = holdings_val.get(c, 0.0)
+            if val < min_reb_val or last_gap.get(c, 999) < cooldown_days or not subaccount_id:
+                continue
+            try:
+                pf_sell = preflight_sell_check(
+                    fund_code=f["code"],
+                    target_amount=round(val * trim_ratio, 2),
+                    subaccount_id=subaccount_id,
+                    redeem_tiers=tiers_by_code.get(c),
+                    min_hold_days=min_hold_days,
+                    min_sell_amount=min_sell_amt,
+                    fallback_lots=fallback_lots.get(c),
+                    as_of_date=today_str,
+                )
+                eligible_sell_val[c] = pf_sell["eligible_value"]
+                expected_sell_fee_rates[c] = pf_sell["est_fee_rate"]
+            except BrokerError:
+                pass
+
+        pending_rebal_cash = store.available_settled_rebalance_cash(
+            as_of_date=today_str,
+            settle_days_by_code=settle_days_by_code,
+            trading_dates=common_dates,
+        )
 
         decision = evaluate_day(
             trade_date=today_str,
@@ -238,13 +281,45 @@ def run_trade_pipeline(
             metrics_by_code=metrics_by_code,
             holdings_value=holdings_val,
             last_rebal_gap_days=last_gap,
-            pending_rebal_cash=0.0,
+            pending_rebal_cash=pending_rebal_cash,
             cfg=strategy_cfg,
+            eligible_sell_value=eligible_sell_val or None,
+            expected_sell_fee_rates=expected_sell_fee_rates or None,
         )
         decision["eval_data_date"] = eval_date
 
-        # Execute or dry-run orders (aborts entire day on ANY error)
+        # Execute or dry-run orders (sells first, then buys; aborts entire day on ANY error)
         order_results: List[Dict[str, Any]] = []
+        sell_results: List[Dict[str, Any]] = []
+        if decision["sells"]:
+            try:
+                sell_results = submit_live_sells(
+                    decision["sells"],
+                    subaccount_id=subaccount_id,
+                    dry_run=effective_dry_run,
+                    redeem_tiers_by_code=tiers_by_code,
+                    min_hold_days=min_hold_days,
+                    min_sell_amount=min_sell_amt,
+                    fallback_lots_by_code=fallback_lots,
+                    as_of_date=today_str,
+                )
+                for res in sell_results:
+                    if not effective_dry_run and res.get("order_id"):
+                        store.record_order(
+                            trade_date=today_str,
+                            fund_code=res["fund_code"],
+                            fund_name=res["fund_name"],
+                            side="SELL",
+                            amount=res["amount"],
+                            status=res["status"],
+                            order_id=res.get("order_id", ""),
+                            raw_obj=res,
+                        )
+            except BrokerError as exc:
+                err_msg = f"当日赎回校验/提交中止：{exc}"
+                send_wechat_notice(f"【赎回异常中止】{today_str}", err_msg, local.get("notifier") or {})
+                raise
+
         all_buys = decision["buys"] + decision["rebalance_buys"]
         if all_buys:
             try:
@@ -265,6 +340,7 @@ def run_trade_pipeline(
                 err_msg = f"当日下单校验/提交中止：{exc}"
                 send_wechat_notice(f"【下单异常中止】{today_str}", err_msg, local.get("notifier") or {})
                 raise
+        order_results = sell_results + order_results
 
         # Never let a dry-run overwrite today's recorded live decision or dashboard outputs
         if effective_dry_run and today_live_dec is not None:

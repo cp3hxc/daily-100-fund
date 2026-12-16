@@ -19,7 +19,14 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 3,
-        "has_pe5y": true
+        "has_pe5y": true,
+        "redeem_settle_days": 3,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 30, "rate": 0.005},
+          {"min_days": 30, "max_days": 180, "rate": 0.0025},
+          {"min_days": 180, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -57,7 +64,13 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 3,
-        "has_pe5y": true
+        "has_pe5y": true,
+        "redeem_settle_days": 3,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 365, "rate": 0.005},
+          {"min_days": 365, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -95,7 +108,12 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 3,
-        "has_pe5y": true
+        "has_pe5y": true,
+        "redeem_settle_days": 3,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -133,7 +151,14 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 4,
-        "has_pe5y": true
+        "has_pe5y": true,
+        "redeem_settle_days": 2,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 30, "rate": 0.005},
+          {"min_days": 30, "max_days": 180, "rate": 0.001},
+          {"min_days": 180, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -171,7 +196,14 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 4,
-        "has_pe5y": false
+        "has_pe5y": false,
+        "redeem_settle_days": 3,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 365, "rate": 0.005},
+          {"min_days": 365, "max_days": 730, "rate": 0.0025},
+          {"min_days": 730, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -209,7 +241,12 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 4,
-        "has_pe5y": true
+        "has_pe5y": true,
+        "redeem_settle_days": 2,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -247,7 +284,14 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 3,
-        "has_pe5y": false
+        "has_pe5y": false,
+        "redeem_settle_days": 2,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 365, "rate": 0.001},
+          {"min_days": 365, "max_days": 730, "rate": 0.0005},
+          {"min_days": 730, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {
@@ -285,7 +329,15 @@
         "min_buy": 100,
         "min_add": 100,
         "risk_level": 2,
-        "has_pe5y": false
+        "has_pe5y": false,
+        "redeem_settle_days": 2,
+        "redeem_tiers": [
+          {"min_days": 0, "max_days": 7, "rate": 0.015},
+          {"min_days": 7, "max_days": 30, "rate": 0.005},
+          {"min_days": 30, "max_days": 365, "rate": 0.001},
+          {"min_days": 365, "max_days": 730, "rate": 0.0005},
+          {"min_days": 730, "max_days": null, "rate": 0.0}
+        ]
       },
       "backups": [
         {

@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from core.benchmark import append_live_benchmark_point, run_or_load_backtest
-from core.broker_ths import _parse_holding_item
+from core.broker_ths import _parse_holding_item, preflight_sell_check
 from core.config import load_pool, load_strategy, primary_funds
+from core.fees import calc_fifo_redemption, parse_broker_hold_lots, parse_broker_step_rates
 from core.dashboard_builder import (
     _compute_market_pulse,
     _compute_returns_summary,
@@ -368,6 +369,197 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(dec_high["sells"][0]["code"], "011614")
         self.assertEqual(dec_high["sells"][0]["sell_amount"], 300.0)
         self.assertIn("60日均线偏离升至+11.0%", dec_high["sells"][0]["reason"])
+
+    def test_fifo_redemption_fee_guard_and_tiers(self):
+        tiers = [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 30, "rate": 0.005},
+            {"min_days": 30, "max_days": 180, "rate": 0.001},
+            {"min_days": 180, "max_days": None, "rate": 0.0},
+        ]
+        lots = [
+            {"age_days": 3, "shares": 500.0},
+            {"age_days": 20, "shares": 100.0},
+            {"age_days": 90, "shares": 200.0},
+        ]
+        # Target 250 RMB at NAV=1.0: FIFO consumes 90d lot (200*0.1%=0.2) + 20d lot (50*0.5%=0.25) -> 0.45 fee
+        res = calc_fifo_redemption(lots, target_amount=250.0, nav=1.0, redeem_tiers=tiers, min_hold_days=7, min_sell_amount=100.0)
+        self.assertTrue(res["can_sell"])
+        self.assertEqual(res["gross_amount"], 250.0)
+        self.assertEqual(res["fee_amount"], 0.45)
+        self.assertEqual(res["net_amount"], 249.55)
+        self.assertEqual(res["penalty_protected_shares"], 500.0)
+
+        # When only <7d lots exist, sell is blocked to prevent 1.5% penalty fee
+        immature = calc_fifo_redemption([{"age_days": 4, "shares": 1200.0}], target_amount=240.0, nav=1.0, redeem_tiers=tiers)
+        self.assertFalse(immature["can_sell"])
+        self.assertIn("避免1.5%", immature["blocked_reason"])
+
+    def test_strategy_fee_guard_blocks_immature_sell_and_caps_eligible_sell(self):
+        m_high = self._base_metrics(pe=82.0, bias=4.0)
+        holdings = {f["thscode"]: 500.0 for f in self.funds}
+        holdings["460300.OF"] = 1500.0  # raw 20% = 300.0
+
+        # Blocked when eligible >=7d is < 100 RMB
+        dec_block = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m_high,
+            holdings_value=holdings,
+            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            eligible_sell_value={"460300.OF": 60.0},
+            expected_sell_fee_rates={"460300.OF": 0.005},
+        )
+        self.assertEqual(len(dec_block["sells"]), 0)
+        self.assertEqual(len(dec_block["blocked_sells"]), 1)
+
+        # Capped to eligible >=7d (180 RMB) when partial lots are mature
+        dec_cap = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m_high,
+            holdings_value=holdings,
+            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            eligible_sell_value={"460300.OF": 180.0},
+            expected_sell_fee_rates={"460300.OF": 0.005},
+        )
+        self.assertEqual(len(dec_cap["sells"]), 1)
+        self.assertEqual(dec_cap["sells"][0]["sell_amount"], 180.0)
+        self.assertEqual(dec_cap["sells"][0]["est_fee"], 0.9)
+        self.assertTrue(dec_cap["sells"][0]["fee_guard_applied"])
+
+    def test_preflight_sell_check_and_settled_rebalance_cash(self):
+        mock_render = {
+            "ok": True,
+            "data": {
+                "data": {
+                    "fundInfo": {
+                        "nav": "2.0000",
+                        "canRedeemToWallet": "1",
+                        "minRedemptionVol": "1.00",
+                        "maxRedemptionVol": "999999",
+                        "minAccountBalance": "1.00",
+                        "stepRates": [
+                            {"lwLimit": "0.0000", "upLimit": "7.0000", "rate": "0.0150"},
+                            {"lwLimit": "7.0000", "upLimit": "30.0000", "rate": "0.0050"},
+                            {"lwLimit": "30.0000", "upLimit": None, "rate": "0.0000"},
+                        ],
+                    },
+                    "walletInfo": {"usable": "1"},
+                    "shareList": [{"totalUsableVolText": "600.00"}],
+                    "shareHoldTimeList": [
+                        {"vol": "400.00", "day": 3},
+                        {"vol": "200.00", "day": 45},
+                    ],
+                }
+            },
+        }
+        with mock.patch("core.broker_ths._run_cli", return_value=mock_render):
+            pf = preflight_sell_check("110026", target_amount=500.0, subaccount_id="DEMO-SUBACCOUNT-01")
+        self.assertTrue(pf["can_sell"])
+        self.assertEqual(pf["eligible_shares"], 200.0)
+        self.assertEqual(pf["penalty_protected_shares"], 400.0)
+        self.assertEqual(pf["share_vol"], 200.0)
+        self.assertEqual(pf["est_fee"], 0.0)
+        self.assertEqual(pf["est_net_amount"], 400.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            with Store(Path(td) / "test.db") as store:
+                store.record_order(
+                    "2026-12-10", "110026", "易方达创业板", "SELL", 200.0, "基金公司确认成功", "S1",
+                    {"est_net_amount": 199.0, "share_vol": 80.0},
+                )
+                store.record_order(
+                    "2026-12-15", "011614", "工银科创50", "SELL", 300.0, "基金公司确认成功", "S2",
+                    {"est_net_amount": 298.5, "share_vol": 280.0},
+                )
+                store.record_order(
+                    "2026-12-14", "460300", "沪深300", "BUY", 100.0, "基金公司确认成功", "B1",
+                    {"source": "rebalance_rotation"},
+                )
+                avail = store.available_settled_rebalance_cash(
+                    as_of_date="2026-12-16",
+                    settle_days_by_code={"110026.OF": 2, "011614.OF": 3},
+                    trading_dates=["2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16"],
+                )
+                # S1 (199.0, 4 trading days old >= 2) settled; S2 (1 trading day old < 3) NOT settled; B1 (-100.0) spent
+                self.assertEqual(avail, 99.0)
+
+    def test_intraday_anti_chase_guard_and_dip_priority(self):
+        # 1) Intraday surge > +2.0% blocks an otherwise cheap equity fund
+        m = self._base_metrics(pe=65.0, bias=0.5)
+        m["110026.OF"]["pe5y"] = 20.0
+        m["110026.OF"]["intraday_pct"] = 2.6  # > 2.0% guard
+        dec = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        buy_codes = [b["code"] for b in dec["buys"]]
+        self.assertNotIn("110026", buy_codes)
+        self.assertEqual(len(dec["intraday_blocked"]), 1)
+        self.assertEqual(dec["intraday_blocked"][0]["code"], "110026")
+        row_110026 = next(r for r in dec["board"] if r["code"] == "110026")
+        self.assertTrue(row_110026["intraday_blocked"])
+        self.assertEqual(row_110026["today_action"], "盘中急拉跳过")
+
+        # 2) Intraday dip <= -1.5% ranks ahead of flat fund with slightly lower PE5Y
+        m2 = self._base_metrics(pe=65.0, bias=0.5)
+        m2["110026.OF"]["pe5y"] = 38.0
+        m2["110026.OF"]["intraday_pct"] = 0.0
+        m2["460300.OF"]["pe5y"] = 41.0
+        m2["460300.OF"]["intraday_pct"] = -2.0  # gets -5.0 rank bonus -> 36.0 < 38.0
+        dec2 = evaluate_day(
+            trade_date="2026-12-16",
+            funds=self.funds,
+            metrics_by_code=m2,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        eq_buys = [b["code"] for b in dec2["buys"] if b["asset_class"] == "equity"]
+        self.assertEqual(eq_buys, ["460300"])
+
+    def test_pe5y_single_day_jump_alert(self):
+        dates = [f"2026-01-{d:02d}" for d in range(1, 29)] + [f"2026-02-{d:02d}" for d in range(1, 29)] + [
+            f"2026-03-{d:02d}" for d in range(1, 10)
+        ]
+        navs = {d: 1.0 for d in dates}
+        pe_up = {d: 32.0 for d in dates[:-1]}
+        pe_up[dates[-1]] = 54.0  # +22.0pct > 15.0%
+        m_up = compute_fund_metrics(navs, pe_up, dates, dates[-1], ma_window=60, pe5y_jump_alert=15.0)
+        self.assertTrue(m_up["pe5y_jump_alert"])
+        self.assertEqual(m_up["pe5y_delta"], 22.0)
+
+        pe_dn = {d: 50.0 for d in dates[:-1]}
+        pe_dn[dates[-1]] = 32.0  # -18.0pct > 15.0%
+        m_dn = compute_fund_metrics(navs, pe_dn, dates, dates[-1], ma_window=60, pe5y_jump_alert=15.0)
+        self.assertTrue(m_dn["pe5y_jump_alert"])
+        self.assertEqual(m_dn["pe5y_delta"], -18.0)
+
+        metrics = self._base_metrics(pe=60.0, bias=0.5)
+        metrics["110026.OF"] = m_up
+        dec = evaluate_day(
+            trade_date=dates[-1],
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertEqual(len(dec["valuation_alerts"]), 1)
+        self.assertEqual(dec["valuation_alerts"][0]["code"], "110026")
+        self.assertEqual(dec["valuation_alerts"][0]["severity"], "WARNING")
 
 
 if __name__ == "__main__":
