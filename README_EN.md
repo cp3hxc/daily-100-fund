@@ -14,7 +14,7 @@
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B_Zero_Deps-1F3A5F?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-[🚀 10-Second Quickstart](#10-second-quickstart) · [📏 3 Plain Rules](#3-plain-rules) · [🤖 AI Agent Setup](#10-second-quickstart) · [❓ FAQ](#faq)
+[🚀 10-Second Quickstart](#10-second-quickstart) · [📏 3 Plain Rules](#3-plain-rules-strategy-v20) · [🤖 AI Agent Setup](#10-second-quickstart) · [❓ FAQ](#faq)
 
 </div>
 

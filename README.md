@@ -14,7 +14,7 @@
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B_零依赖-1F3A5F?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-[🚀 10 秒上手](#10-秒上手) · [📏 3 条人话规则](#规则就-3-条大白话) · [🤖 WorkBuddy / 豆包接入](#10-秒上手) · [❓ 常见问题](#常见问题)
+[🚀 10 秒上手](#10-秒上手) · [📏 3 条人话规则](#规则就-3-条大白话策略-v20) · [🤖 WorkBuddy / 豆包接入](#10-秒上手) · [❓ 常见问题](#常见问题)
 
 </div>
 
