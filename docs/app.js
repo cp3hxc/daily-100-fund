@@ -1393,6 +1393,7 @@
         transitByCode[c] = {
           code: c,
           track_name: indexTrackName(c, "", o.short_name),
+          fundLabel: shortName(c, o.fund_name, o.short_name),
           amount: 0,
           status: o.status || "已受理，待T+1确认",
         };
@@ -1413,6 +1414,7 @@
       merged.push({
         code: c,
         trackName: indexTrackName(c, h.track_name, shortName(c, h.name, h.short_name)),
+        fundLabel: shortName(c, h.name, h.short_name),
         mv,
         inTransitBuy: tAmt,
         totalAmt,
@@ -1428,6 +1430,7 @@
       merged.push({
         code: c,
         trackName: t.track_name,
+        fundLabel: t.fundLabel || t.track_name,
         mv: 0,
         inTransitBuy: t.amount,
         totalAmt: t.amount,
@@ -1486,9 +1489,9 @@
               <div class="data-row-main">
                 <div class="data-row-title">
                   <span>${esc(item.trackName)}</span>
-                  <span class="muted num workbench-only" style="font-size:11.5px;font-weight:500;">${esc(item.code)}</span>
                   ${stHtml}
                 </div>
+                <div class="data-row-fund muted num" style="font-size:11.5px;margin-top:2px;">${esc(item.fundLabel)} · ${esc(item.code)}</div>
                 <div class="data-row-sub num">仓位占比 ${wt.toFixed(1)}%${subExtra}</div>
                 <div class="weight-bar"><div class="weight-bar-fill" style="width:${Math.min(100, wt).toFixed(1)}%"></div></div>
               </div>
@@ -1517,7 +1520,7 @@
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
           <span class="wm-brand">每日实盘账本</span>
-          <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 仅展示指数方向，不构成投资建议</span>
+          <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 实盘持仓记录，不构成投资建议</span>
         </div>
       `;
       return;
@@ -1696,7 +1699,7 @@
 
   initControls();
 
-  fetch("./data/dashboard.json?ts=" + Date.now())
+  fetch("/data/dashboard.json?ts=" + Date.now())
     .then((r) => r.json())
     .then((json) => renderAll(json))
     .catch((err) => {
