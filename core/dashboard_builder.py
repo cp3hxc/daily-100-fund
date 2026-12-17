@@ -455,6 +455,7 @@ def _compute_returns_summary(
     fund_contributions = [
         {
             "code": str(h.get("code") or ""),
+            "track_name": str(h.get("track_name") or ""),
             "short_name": h.get("short_name") or _short_fund_name(str(h.get("code") or ""), str(h.get("name") or "")),
             "profit": round(float(h.get("profit") or 0.0), 2),
             "profit_pct": round(float(h.get("profit_pct") or 0.0), 2),
@@ -526,9 +527,22 @@ def build_and_write_outputs(
     holdings: List[Dict[str, Any]] = []
     for h in raw_holdings:
         item = dict(h)
-        if float(item.get("market_value") or 0.0) <= 0 and float(item.get("shares") or 0.0) <= 0:
+        mv = float(item.get("market_value") or 0.0)
+        shares = float(item.get("shares") or 0.0)
+        if mv <= 0 and shares <= 0:
             continue
         code = str(item.get("code") or "")
+        profit = float(item.get("profit") or 0.0)
+        raw_pct = float(item.get("profit_pct") or 0.0)
+        cost = mv - profit
+        if cost > 0:
+            norm_pct = round(profit / cost * 100.0, 2)
+        elif abs(raw_pct) <= 1.0 and raw_pct != 0.0:
+            norm_pct = round(raw_pct * 100.0, 2)
+        else:
+            norm_pct = round(raw_pct, 2)
+        item["profit_pct"] = norm_pct
+        item["track_name"] = _std_track_name(code, str(item.get("track_name") or ""), track_map)
         item["short_name"] = _short_fund_name(code, str(item.get("name") or ""))
         item["asset_class"] = asset_map.get(code, "equity")
         holdings.append(item)

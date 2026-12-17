@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>daily-100-fund · 两点半百元实盘公开看板</title>
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <title>两点半不看盘 · 14:30 百元实盘看板</title>
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body class="preset-wide">
   <!-- 顶部工作台控制条（?shot= 纯净截图模式下自动完全隐藏） -->
@@ -38,14 +38,13 @@
             <option value="card-daily-poster">发车战报 #card-daily-poster</option>
             <option value="card-discipline">攻防与纪律 #card-discipline</option>
             <option value="card-radar">估值水温 #card-radar</option>
+            <option value="card-holdings">实盘持仓明细 #card-holdings</option>
             <option value="card-calendar">盈亏发车日历 #card-calendar</option>
             <option value="card-returns">实盘收益 #card-returns</option>
             <option value="card-perf">近3年回测 #card-perf</option>
-            <option value="card-holdings">分仓持仓 #card-holdings</option>
             <option value="card-ledger">交易流水 #card-ledger</option>
           </select>
           <button type="button" class="studio-btn studio-btn-ghost" id="btnPureShot" title="打开无工具栏纯净单卡页面">纯净截图</button>
-          <a class="studio-btn studio-btn-cta" href="https://github.com/cp3hxc/daily-100-fund" target="_blank" rel="noopener noreferrer" title="开源免费，一键 Fork 或换自己的基金池">⭐ GitHub 源码 · 抄作业</a>
         </div>
       </div>
     </div>
@@ -84,6 +83,12 @@
       <div id="radarContent"></div>
     </section>
 
+    <!-- Row 2.5 Full (12 cols): 当前实盘持仓明细（公开视图与单卡截图自动脱敏，不含基金公司名与6位代码） -->
+    <section class="card span-12 card-holdings" id="card-holdings">
+      <button type="button" class="card-shot-btn" data-shot-target="card-holdings">单卡截图</button>
+      <div id="holdingsContent"></div>
+    </section>
+
     <!-- Row 3 Left (6 cols): 实盘月度「盈亏 + 发车」双维度日历 -->
     <section class="card span-6 card-calendar" id="card-calendar">
       <button type="button" class="card-shot-btn" data-shot-target="card-calendar">单卡截图</button>
@@ -102,23 +107,17 @@
       <div id="perfContent"></div>
     </section>
 
-    <!-- Row 5 Full (12 cols): 底部个人对账区（默认 Tab 折叠，公开出图视图自动隐藏） -->
+    <!-- Row 5 Full (12 cols): 底部个人对账区（公开出图视图自动隐藏） -->
     <section class="span-12 private-drawer" id="privateDrawer">
       <div class="drawer-bar">
         <div class="drawer-tabs" role="tablist">
-          <button type="button" class="drawer-tab is-active" data-drawer-tab="holdings">分仓持仓（含代码）</button>
-          <button type="button" class="drawer-tab" data-drawer-tab="ledger">实盘委托流水</button>
+          <button type="button" class="drawer-tab is-active" data-drawer-tab="ledger">实盘委托流水（含代码）</button>
         </div>
         <span class="drawer-note">个人对账专用 · 切换「公开出图视图」或单卡截图时自动隔离</span>
       </div>
 
       <div class="drawer-body">
-        <section class="card card-holdings drawer-card is-active" id="card-holdings">
-          <button type="button" class="card-shot-btn" data-shot-target="card-holdings">单卡截图</button>
-          <div id="holdingsContent"></div>
-        </section>
-
-        <section class="card card-ledger drawer-card" id="card-ledger">
+        <section class="card card-ledger drawer-card is-active" id="card-ledger">
           <button type="button" class="card-shot-btn" data-shot-target="card-ledger">单卡截图</button>
           <div id="ledgerContent"></div>
         </section>
@@ -127,10 +126,10 @@
   </main>
 
   <footer class="page-footer" id="pageFooter">
-    <span>daily-100-fund · 两点半不看盘 · <a href="https://github.com/cp3hxc/daily-100-fund" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">GitHub 源码</a></span>
-    <span>个人小额实盘开源记录，不构成投资建议，市场有风险</span>
+    <span>两点半不看盘 · 14:30 自动记账与策略看板</span>
+    <span>个人小额实盘记录，不构成投资建议，市场有风险</span>
   </footer>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

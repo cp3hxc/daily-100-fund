@@ -46,7 +46,7 @@
     "card-calendar": "实盘盈亏与发车日历",
     "card-returns": "实盘投资收益",
     "card-perf": "近 3 年历史回测",
-    "card-holdings": "当前分仓持仓",
+    "card-holdings": "当前实盘持仓明细",
     "card-ledger": "实盘交易记录",
   };
 
@@ -59,7 +59,7 @@
   const state = {
     preset: "wide",
     viewMode: "workbench", // "workbench" | "public"
-    drawerTab: "holdings", // "holdings" | "ledger"
+    drawerTab: "ledger", // "ledger"
     focusCard: "all",
     shotMode: false,
     shotWidth: 680,
@@ -160,9 +160,7 @@
     document.querySelectorAll(".drawer-tab").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.drawerTab === state.drawerTab);
     });
-    const holdingsCard = document.getElementById("card-holdings");
     const ledgerCard = document.getElementById("card-ledger");
-    if (holdingsCard) holdingsCard.classList.toggle("is-active", state.drawerTab === "holdings");
     if (ledgerCard) ledgerCard.classList.toggle("is-active", state.drawerTab === "ledger");
   }
 
@@ -198,7 +196,7 @@
 
     const drawer = document.getElementById("privateDrawer");
     if (drawer) {
-      const focusInDrawer = isFocused && (state.focusCard === "card-holdings" || state.focusCard === "card-ledger");
+      const focusInDrawer = isFocused && state.focusCard === "card-ledger";
       drawer.classList.toggle("has-focused-card", focusInDrawer);
     }
 
@@ -1383,87 +1381,143 @@
     const box = document.getElementById("holdingsContent");
     const holdings = data.holdings || [];
     const inTransit = (data.allocation || {}).in_transit_orders || [];
+    const kpis = data.kpis || {};
     const boardMap = buildBoardMap(data);
 
-    if (holdings.length > 0) {
-      const totalMv = holdings.reduce((acc, h) => acc + Number(h.market_value || 0), 0);
-      const rowsHtml = holdings
-        .map((h) => {
-          const mv = Number(h.market_value || 0);
-          const wt = totalMv > 0 ? (mv / totalMv) * 100 : 0;
-          const pnl = Number(h.profit || 0);
-          const cls = pnl > 0 ? "up" : pnl < 0 ? "down" : "muted";
-          const sName = shortName(h.code, h.name, h.short_name);
-          const b = boardMap[h.code];
-          const stHtml = b ? `<span class="status-tag ${statusClass(b.status_label)}" style="font-size:10.5px;padding:1px 6px;">${esc(b.status_label)}</span>` : "";
+    // Aggregate in-transit buy amounts by fund code so both confirmed & brand-new in-transit positions are shown.
+    const transitByCode = {};
+    inTransit.forEach((o) => {
+      const c = String(o.fund_code || "");
+      if (!c) return;
+      if (!transitByCode[c]) {
+        transitByCode[c] = {
+          code: c,
+          track_name: indexTrackName(c, "", o.short_name),
+          amount: 0,
+          status: o.status || "已受理，待T+1确认",
+        };
+      }
+      transitByCode[c].amount += Number(o.amount || 0);
+    });
+
+    const merged = [];
+    const seenCodes = new Set();
+    holdings.forEach((h) => {
+      const c = String(h.code || "");
+      seenCodes.add(c);
+      const mv = Number(h.market_value || 0);
+      const tAmt = Number(h.in_transit_buy || (transitByCode[c] ? transitByCode[c].amount : 0));
+      const totalAmt = mv + tAmt;
+      const pnl = Number(h.profit || 0);
+      const pct = Number(h.profit_pct || 0);
+      merged.push({
+        code: c,
+        trackName: indexTrackName(c, h.track_name, shortName(c, h.name, h.short_name)),
+        mv,
+        inTransitBuy: tAmt,
+        totalAmt,
+        pnl,
+        pct,
+        confirmed: true,
+      });
+    });
+
+    Object.keys(transitByCode).forEach((c) => {
+      if (seenCodes.has(c)) return;
+      const t = transitByCode[c];
+      merged.push({
+        code: c,
+        trackName: t.track_name,
+        mv: 0,
+        inTransitBuy: t.amount,
+        totalAmt: t.amount,
+        pnl: 0,
+        pct: null,
+        confirmed: false,
+      });
+    });
+
+    merged.sort((a, b) => b.totalAmt - a.totalAmt);
+
+    if (merged.length > 0) {
+      const sumTotal = merged.reduce((acc, item) => acc + item.totalAmt, 0);
+      const sumMv = merged.reduce((acc, item) => acc + item.mv, 0);
+      const sumTransit = merged.reduce((acc, item) => acc + item.inTransitBuy, 0);
+      const sumPnl = Number(kpis.total_profit != null ? kpis.total_profit : merged.reduce((acc, item) => acc + item.pnl, 0));
+      const sumRetPct = Number(kpis.total_return_pct != null ? kpis.total_return_pct : 0);
+      const sumPnlCls = sumPnl > 0 ? "up" : sumPnl < 0 ? "down" : "muted";
+      const totalAssetsDisp = Number(kpis.total_assets != null ? kpis.total_assets : sumTotal);
+
+      const summaryHtml = `
+        <div class="holdings-summary-strip">
+          <div class="holdings-kpi">
+            <span class="holdings-kpi-label">总持仓（含在途）</span>
+            <span class="holdings-kpi-val num">${fmtMoney(totalAssetsDisp)}</span>
+          </div>
+          <div class="holdings-kpi">
+            <span class="holdings-kpi-label">已确认市值</span>
+            <span class="holdings-kpi-val num">${fmtMoney(sumMv)}${sumTransit > 0 ? `<small class="muted"> · 在途 +${sumTransit.toFixed(0)}元</small>` : ""}</span>
+          </div>
+          <div class="holdings-kpi">
+            <span class="holdings-kpi-label">持仓累计盈亏</span>
+            <span class="holdings-kpi-val num ${sumPnlCls}">${fmtSignedMoney(sumPnl)} (${fmtPct(sumRetPct)})</span>
+          </div>
+        </div>
+      `;
+
+      const rowsHtml = merged
+        .map((item) => {
+          const wt = sumTotal > 0 ? (item.totalAmt / sumTotal) * 100 : 0;
+          const cls = item.pnl > 0 ? "up" : item.pnl < 0 ? "down" : "muted";
+          const b = boardMap[item.code];
+          const stHtml = b
+            ? `<span class="status-tag ${statusClass(b.status_label)}" style="font-size:10.5px;padding:1px 6px;">${esc(b.status_label)}</span>`
+            : "";
+          const subExtra = item.confirmed
+            ? item.inTransitBuy > 0
+              ? ` · 已确认 ${item.mv.toFixed(2)}元 + 在途 ${item.inTransitBuy.toFixed(0)}元`
+              : ""
+            : " · 今日在途，待T+1确认";
+          const pnlHtml = item.confirmed
+            ? `<div class="data-row-pnl ${cls}">${fmtSignedMoney(item.pnl)} (${fmtPct(item.pct)})</div>`
+            : `<div class="data-row-pnl muted">待确认份额</div>`;
           return `
             <div class="data-row">
               <div class="data-row-main">
                 <div class="data-row-title">
-                  <span>${esc(sName)}</span>
-                  <span class="muted num" style="font-size:12px;font-weight:500;">${esc(h.code)}</span>
+                  <span>${esc(item.trackName)}</span>
+                  <span class="muted num workbench-only" style="font-size:11.5px;font-weight:500;">${esc(item.code)}</span>
                   ${stHtml}
                 </div>
-                <div class="data-row-sub num">仓位占比 ${wt.toFixed(1)}%</div>
+                <div class="data-row-sub num">仓位占比 ${wt.toFixed(1)}%${subExtra}</div>
                 <div class="weight-bar"><div class="weight-bar-fill" style="width:${Math.min(100, wt).toFixed(1)}%"></div></div>
               </div>
               <div class="data-row-right num">
-                <div class="data-row-val">${fmtMoney(mv)}</div>
-                <div class="data-row-pnl ${cls}">${fmtSignedMoney(pnl)} (${fmtPct(h.profit_pct)})</div>
+                <div class="data-row-val">${fmtMoney(item.totalAmt)}</div>
+                ${pnlHtml}
               </div>
             </div>
           `;
         })
         .join("");
 
+      const badgeText = sumTransit > 0
+        ? `持有 ${merged.length} 个方向 · 含在途`
+        : `持有 ${merged.length} 个方向`;
+
       box.innerHTML = `
         <div class="card-header">
           <div class="card-title-wrap">
-            <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
-            <h2 class="card-title">当前分仓持仓</h2>
+            <div class="card-kicker">真实持仓 · 摊开记账</div>
+            <h2 class="card-title">当前实盘持仓明细</h2>
           </div>
-          <span class="pill is-live num">已确认 ${holdings.length} 只</span>
+          <span class="pill is-live num">${badgeText}</span>
         </div>
+        ${summaryHtml}
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
-          <span>合计持仓市值 ${fmtMoney(totalMv)}</span>
-        </div>
-      `;
-      return;
-    }
-
-    if (inTransit.length > 0) {
-      const transitHtml = inTransit
-        .map((o) => `
-          <div class="data-row">
-            <div class="data-row-main">
-              <div class="data-row-title">
-                <span>${esc(o.short_name || shortName(o.fund_code, o.fund_name))}</span>
-                <span class="muted num" style="font-size:12px;font-weight:500;">${esc(o.fund_code)}</span>
-              </div>
-              <div class="data-row-sub">${esc(o.status || "已受理，待 T+1 确认")}</div>
-            </div>
-            <div class="data-row-right num">
-              <div class="data-row-val up">+${Number(o.amount || 0).toFixed(2)} 元</div>
-              <div class="data-row-pnl muted">今日在途</div>
-            </div>
-          </div>
-        `)
-        .join("");
-
-      box.innerHTML = `
-        <div class="card-header">
-          <div class="card-title-wrap">
-            <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
-            <h2 class="card-title">当前分仓持仓</h2>
-          </div>
-          <span class="pill is-warn num">今日在途 ${inTransit.length} 笔</span>
-        </div>
-        <div class="data-list">${transitHtml}</div>
-        <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
-          <span>首日申购将于 T+1 确认后计入持仓明细</span>
+          <span class="wm-brand">每日实盘账本</span>
+          <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 仅展示指数方向，不构成投资建议</span>
         </div>
       `;
       return;
@@ -1472,17 +1526,17 @@
     box.innerHTML = `
       <div class="card-header">
         <div class="card-title-wrap">
-          <div class="card-kicker">独立分仓「两点半百元实盘」 · 个人对账</div>
-          <h2 class="card-title">当前分仓持仓</h2>
+          <div class="card-kicker">真实持仓 · 摊开记账</div>
+          <h2 class="card-title">当前实盘持仓明细</h2>
         </div>
         <span class="pill">待确认持仓</span>
       </div>
       <div class="empty-box">
         <span class="empty-dot"></span>
-        <span>开启实盘并在 T+1 确认份额后，这里将展示各基金实际持仓市值、占比与盈亏明细。</span>
+        <span>开启实盘并在 T+1 确认份额后，这里将展示各方向持仓金额、占比与累计盈亏明细。</span>
       </div>
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">每日实盘账本</span>
         <span>演练模式不写入模拟持仓</span>
       </div>
     `;

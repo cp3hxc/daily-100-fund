@@ -713,6 +713,39 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(res3[0]["amount"], 100.0)
         self.assertEqual(notes3[0]["action"], "piggybank_fallback")
 
+    def test_holdings_profit_pct_normalization_and_track_name(self):
+        cyb = _parse_holding_item(
+            {
+                "shareValue": 202.46,
+                "buyAmount": 100.0,
+                "totalAmount": 302.46,
+                "holdVol": 81.57,
+                "holdIncome": 2.46,
+                "holdIncomeRate": 0.012324,  # Broker ratio (1.23%), must normalize to percentage points
+            },
+            "110026",
+            "易方达创业板ETF联接A",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            with Store(td_path / "test_pct.db") as store:
+                with mock.patch("core.dashboard_builder.DATA_DIR", td_path):
+                    out = build_and_write_outputs(
+                        store=store,
+                        pool=self.pool,
+                        strategy_cfg=self.cfg,
+                        backtest_data={"summary": {}, "series": []},
+                        live_holdings=[cyb],
+                        mode="live",
+                    )
+                dash = json.loads(out["dashboard"].read_text(encoding="utf-8"))
+                h0 = dash["holdings"][0]
+                self.assertEqual(h0["track_name"], "创业板指")
+                self.assertAlmostEqual(h0["profit_pct"], 1.23, places=2)
+                fc0 = dash["returns_summary"]["fund_contributions"][0]
+                self.assertEqual(fc0["track_name"], "创业板指")
+                self.assertAlmostEqual(fc0["profit_pct"], 1.23, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()
