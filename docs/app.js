@@ -1406,7 +1406,7 @@
       const c = String(h.code || "");
       seenCodes.add(c);
       const mv = Number(h.market_value || 0);
-      const tAmt = Number(h.in_transit_buy || (transitByCode[c] ? transitByCode[c].amount : 0));
+      const tAmt = Math.max(Number(h.in_transit_buy || 0), Number(transitByCode[c] ? transitByCode[c].amount : 0));
       const totalAmt = mv + tAmt;
       const pnl = Number(h.profit || 0);
       const pct = Number(h.profit_pct || 0);
