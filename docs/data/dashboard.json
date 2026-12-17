@@ -1,5 +1,413 @@
 {
-  "pool_count": 9,
+  "mode": "live",
+  "returns_summary": {
+    "has_data": true,
+    "live_days": 2,
+    "latest_date": "2026-12-16",
+    "total_profit": 2.71,
+    "total_return_pct": 0.54,
+    "daily_profit": 1.74,
+    "daily_return_delta": 0.22,
+    "alpha_vs_hs300_pct": 0.53,
+    "alpha_vs_eq_pct": 0.45,
+    "max_drawdown_pct": 0.0,
+    "win_days": 2,
+    "loss_days": 0,
+    "flat_days": 0,
+    "win_rate_pct": 100.0,
+    "periods": {
+      "last_5d_pct": null,
+      "last_20d_pct": null,
+      "ytd_pct": 0.54,
+      "since_inception_pct": 0.54
+    },
+    "daily_calendar": [
+      {
+        "date": "2026-12-15",
+        "daily_profit": 0.97,
+        "cum_profit": 0.97,
+        "return_pct": 0.32,
+        "daily_return_delta": 0.32,
+        "alpha_delta": 0.47
+      },
+      {
+        "date": "2026-12-16",
+        "daily_profit": 1.74,
+        "cum_profit": 2.71,
+        "return_pct": 0.54,
+        "daily_return_delta": 0.22,
+        "alpha_delta": 0.06
+      }
+    ],
+    "all_daily_series": [
+      {
+        "date": "2026-12-15",
+        "daily_profit": 0.97,
+        "cum_profit": 0.97,
+        "return_pct": 0.32,
+        "daily_return_delta": 0.32,
+        "alpha_delta": 0.47
+      },
+      {
+        "date": "2026-12-16",
+        "daily_profit": 1.74,
+        "cum_profit": 2.71,
+        "return_pct": 0.54,
+        "daily_return_delta": 0.22,
+        "alpha_delta": 0.06
+      }
+    ],
+    "fund_contributions": [
+      {
+        "code": "110026",
+        "track_name": "创业板指",
+        "short_name": "易方达创业板",
+        "profit": 2.46,
+        "profit_pct": 1.23,
+        "market_value": 202.46
+      },
+      {
+        "code": "011614",
+        "track_name": "科创50",
+        "short_name": "工银瑞信科创50",
+        "profit": 0.76,
+        "profit_pct": 0.76,
+        "market_value": 100.76
+      },
+      {
+        "code": "002610",
+        "track_name": "黄金",
+        "short_name": "博时黄金",
+        "profit": -0.51,
+        "profit_pct": -0.26,
+        "market_value": 199.49
+      }
+    ],
+    "calendar_days": [
+      {
+        "date": "2026-12-14",
+        "daily_profit": null,
+        "daily_return_delta": null,
+        "cum_profit": null,
+        "return_pct": null,
+        "alpha_delta": null,
+        "action_badge": "买300",
+        "action_detail": "买入 科创50 + 创业板指 + 黄金（共 300 元）",
+        "buy_count": 3,
+        "buy_amount": 300.0,
+        "blocked_count": 0,
+        "has_pnl": false
+      },
+      {
+        "date": "2026-12-15",
+        "daily_profit": 0.97,
+        "daily_return_delta": 0.32,
+        "cum_profit": 0.97,
+        "return_pct": 0.32,
+        "alpha_delta": 0.47,
+        "action_badge": "买200",
+        "action_detail": "买入 创业板指 + 黄金（共 200 元）",
+        "buy_count": 2,
+        "buy_amount": 200.0,
+        "blocked_count": 0,
+        "has_pnl": true
+      },
+      {
+        "date": "2026-12-16",
+        "daily_profit": 1.74,
+        "daily_return_delta": 0.22,
+        "cum_profit": 2.71,
+        "return_pct": 0.54,
+        "alpha_delta": 0.06,
+        "action_badge": "买100",
+        "action_detail": "买入 创业板指（共 100 元）",
+        "buy_count": 1,
+        "buy_amount": 100.0,
+        "blocked_count": 0,
+        "has_pnl": true
+      },
+      {
+        "date": "2026-12-17",
+        "daily_profit": null,
+        "daily_return_delta": null,
+        "cum_profit": null,
+        "return_pct": null,
+        "alpha_delta": null,
+        "action_badge": "买300",
+        "action_detail": "买入 创业板指 + 标普500（共 300 元）",
+        "buy_count": 2,
+        "buy_amount": 300.0,
+        "blocked_count": 0,
+        "has_pnl": false
+      }
+    ]
+  },
+  "recent_orders": [
+    {
+      "trade_date": "2026-12-17",
+      "fund_name": "长信美国标普100等权重指数(QDII)",
+      "status": "已受理，待基金公司确认",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "长信标普100",
+      "fund_code": "519981"
+    },
+    {
+      "trade_date": "2026-12-17",
+      "fund_name": "易方达创业板ETF联接A",
+      "status": "已受理，待基金公司确认",
+      "side": "BUY",
+      "amount": 200.0,
+      "short_name": "易方达创业板",
+      "fund_code": "110026"
+    },
+    {
+      "trade_date": "2026-12-16",
+      "fund_name": "易方达创业板ETF联接A",
+      "status": "已受理，待基金公司确认",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "易方达创业板",
+      "fund_code": "110026"
+    },
+    {
+      "trade_date": "2026-12-15",
+      "fund_name": "博时黄金ETF联接A",
+      "status": "基金公司确认成功",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "博时黄金",
+      "fund_code": "002610"
+    },
+    {
+      "trade_date": "2026-12-15",
+      "fund_name": "易方达创业板ETF联接A",
+      "status": "基金公司确认成功",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "易方达创业板",
+      "fund_code": "110026"
+    },
+    {
+      "trade_date": "2026-12-14",
+      "fund_name": "博时黄金ETF联接A",
+      "status": "基金公司确认成功",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "博时黄金",
+      "fund_code": "002610"
+    },
+    {
+      "trade_date": "2026-12-14",
+      "fund_name": "易方达创业板ETF联接A",
+      "status": "基金公司确认成功",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "易方达创业板",
+      "fund_code": "110026"
+    },
+    {
+      "trade_date": "2026-12-14",
+      "fund_name": "工银瑞信上证科创板50成份ETF联接A",
+      "status": "基金公司确认成功",
+      "side": "BUY",
+      "amount": 100.0,
+      "short_name": "工银瑞信科创50",
+      "fund_code": "011614"
+    }
+  ],
+  "allocation": {
+    "equity_amount": 703.22,
+    "gold_amount": 199.49,
+    "bond_amount": 0.0,
+    "short_bond_amount": 0.0,
+    "gold_bond_amount": 199.49,
+    "defensive_amount": 199.49,
+    "equity_pct": 77.9,
+    "gold_bond_pct": 22.1,
+    "short_bond_pct": 0.0,
+    "defensive_pct": 22.1,
+    "defensive_target_pct": 30.0,
+    "defensive_max_pct": 40.0,
+    "in_transit_orders": [
+      {
+        "trade_date": "2026-12-17",
+        "fund_code": "519981",
+        "fund_name": "长信美国标普100等权重指数(QDII)",
+        "short_name": "长信标普100",
+        "asset_class": "equity",
+        "amount": 100.0,
+        "status": "已受理，待基金公司确认"
+      },
+      {
+        "trade_date": "2026-12-17",
+        "fund_code": "110026",
+        "fund_name": "易方达创业板ETF联接A",
+        "short_name": "易方达创业板",
+        "asset_class": "equity",
+        "amount": 200.0,
+        "status": "已受理，待基金公司确认"
+      },
+      {
+        "trade_date": "2026-12-16",
+        "fund_code": "110026",
+        "fund_name": "易方达创业板ETF联接A",
+        "short_name": "易方达创业板",
+        "asset_class": "equity",
+        "amount": 100.0,
+        "status": "已受理，待基金公司确认"
+      }
+    ]
+  },
+  "strategy_version": "2.0",
+  "recent_decisions": [
+    {
+      "trade_date": "2026-12-17",
+      "mode": "live",
+      "headline": "今日买入 2 只共 300 元：创业板指(110026) 200元 2x、标普500(050025) 100元",
+      "daily_buy_count": 2,
+      "total_buy_amount": 300.0,
+      "buys": [
+        {
+          "code": "110026",
+          "track_name": "创业板指",
+          "short_name": "易方达创业板",
+          "amount": 200.0
+        },
+        {
+          "code": "050025",
+          "track_name": "标普500",
+          "short_name": "博时标普500",
+          "amount": 100.0
+        }
+      ]
+    },
+    {
+      "trade_date": "2026-12-16",
+      "mode": "live",
+      "headline": "今日买入 1 只共 100 元（每只100元）：创业板指(110026)",
+      "daily_buy_count": 1,
+      "total_buy_amount": 100.0,
+      "buys": [
+        {
+          "code": "110026",
+          "track_name": "创业板指",
+          "short_name": "易方达创业板",
+          "amount": 100.0
+        }
+      ]
+    },
+    {
+      "trade_date": "2026-12-15",
+      "mode": "live",
+      "headline": "今日买入 2 只共 200 元（每只100元）：创业板指(110026)、黄金(002610)",
+      "daily_buy_count": 2,
+      "total_buy_amount": 200.0,
+      "buys": [
+        {
+          "code": "110026",
+          "track_name": "创业板指",
+          "short_name": "易方达创业板",
+          "amount": 100.0
+        },
+        {
+          "code": "002610",
+          "track_name": "黄金",
+          "short_name": "博时黄金",
+          "amount": 100.0
+        }
+      ]
+    },
+    {
+      "trade_date": "2026-12-14",
+      "mode": "live",
+      "headline": "今日买入 3 只共 300 元（每只100元）：科创50(011614)、创业板指(110026)、黄金(002610)",
+      "daily_buy_count": 3,
+      "total_buy_amount": 300.0,
+      "buys": [
+        {
+          "code": "011614",
+          "track_name": "科创50",
+          "short_name": "工银瑞信科创50",
+          "amount": 100.0
+        },
+        {
+          "code": "110026",
+          "track_name": "创业板指",
+          "short_name": "易方达创业板",
+          "amount": 100.0
+        },
+        {
+          "code": "002610",
+          "track_name": "黄金",
+          "short_name": "博时黄金",
+          "amount": 100.0
+        }
+      ]
+    },
+    {
+      "trade_date": "2026-12-13",
+      "mode": "dry-run",
+      "headline": "今日买入 3 只共 300 元（每只100元）：科创50(011608)、创业板指(110026)、黄金(000307)",
+      "daily_buy_count": 3,
+      "total_buy_amount": 300.0,
+      "buys": [
+        {
+          "code": "011608",
+          "track_name": "科创50",
+          "short_name": "易方达科创50",
+          "amount": 100.0
+        },
+        {
+          "code": "110026",
+          "track_name": "创业板指",
+          "short_name": "易方达创业板",
+          "amount": 100.0
+        },
+        {
+          "code": "000307",
+          "track_name": "黄金",
+          "short_name": "易方达黄金",
+          "amount": 100.0
+        }
+      ]
+    }
+  ],
+  "kpis": {
+    "has_live_curve": true,
+    "live_days": 4,
+    "confirmed_invested": 500.0,
+    "total_invested": 900.0,
+    "total_market_value": 502.71,
+    "in_transit_amount": 400.0,
+    "total_assets": 902.71,
+    "total_profit": 2.71,
+    "total_return_pct": 0.54,
+    "live_order_count": 8,
+    "skip_days_count": 0,
+    "today_action_amount": 300.0,
+    "today_buy_count": 2
+  },
+  "discipline": {
+    "live_trading_days": 4,
+    "buy_days_count": 4,
+    "skip_days_count": 0,
+    "intraday_blocked_count": 0,
+    "rebalance_count": 0,
+    "max_single_track": {
+      "track_name": "创业板指",
+      "amount": 502.46,
+      "pct": 55.7
+    }
+  },
+  "max_daily_funds": 3,
+  "risk_summary": {
+    "valuation_alerts": [],
+    "intraday_blocked": [],
+    "eval_data_date": "2026-12-16",
+    "generated_at": "2026-12-17T14:09:25",
+    "latest_curve_date": "2026-12-16"
+  },
   "pool_overview": [
     {
       "track_name": "沪深300",
@@ -92,18 +500,297 @@
       "risk_level": 2
     }
   ],
-  "live_curve": [
+  "unit_amount": 100.0,
+  "generated_at": "2026-12-17T14:09:25",
+  "pool_count": 9,
+  "max_daily_budget": 300.0,
+  "holdings": [
     {
-      "trade_date": "2026-12-16",
-      "invested_cum": 500.0,
-      "portfolio_value": 502.71,
-      "return_pct": 0.54,
-      "bench_hs300_value": 500.07,
-      "bench_hs300_return_pct": 0.01,
-      "bench_eq_value": 500.47,
-      "bench_eq_return_pct": 0.09
+      "code": "110026",
+      "thscode": "110026.OF",
+      "name": "易方达创业板ETF联接A",
+      "market_value": 202.46,
+      "in_transit_buy": 100.0,
+      "total_amount": 302.46,
+      "shares": 81.57,
+      "profit": 2.46,
+      "profit_pct": 1.23,
+      "track_name": "创业板指",
+      "short_name": "易方达创业板",
+      "asset_class": "equity"
+    },
+    {
+      "code": "002610",
+      "thscode": "002610.OF",
+      "name": "博时黄金ETF联接A",
+      "market_value": 199.49,
+      "in_transit_buy": 0.0,
+      "total_amount": 199.49,
+      "shares": 77.09,
+      "profit": -0.51,
+      "profit_pct": -0.26,
+      "track_name": "黄金",
+      "short_name": "博时黄金",
+      "asset_class": "gold"
+    },
+    {
+      "code": "011614",
+      "thscode": "011614.OF",
+      "name": "工银瑞信上证科创板50成份ETF联接A",
+      "market_value": 100.76,
+      "in_transit_buy": 0.0,
+      "total_amount": 100.76,
+      "shares": 94.19,
+      "profit": 0.76,
+      "profit_pct": 0.76,
+      "track_name": "科创50",
+      "short_name": "工银瑞信科创50",
+      "asset_class": "equity"
     }
   ],
+  "latest_decision": {
+    "trade_date": "2026-12-17",
+    "strategy_version": "2.0",
+    "headline": "今日买入 2 只共 300 元：创业板指(110026) 200元 2x、标普500(050025) 100元",
+    "daily_buy_count": 2,
+    "daily_new_cash": 300.0,
+    "rebalance_cash_used": 0,
+    "total_buy_amount": 300.0,
+    "buys": [
+      {
+        "thscode": "110026.OF",
+        "code": "110026",
+        "name": "易方达创业板ETF联接A",
+        "track_name": "创业板指",
+        "asset_class": "equity",
+        "amount": 200.0,
+        "multiplier": 2.0,
+        "is_piggybank": false,
+        "source": "daily_budget",
+        "reason": "全池估值最便宜（近5年PE分位9.9%，低于50%低估线），且60日均线偏离-9.14%未追高，触发2.0x低估加码"
+      },
+      {
+        "thscode": "050025.OF",
+        "code": "050025",
+        "name": "博时标普500ETF联接A",
+        "track_name": "标普500",
+        "asset_class": "equity",
+        "amount": 100.0,
+        "multiplier": 1.0,
+        "is_piggybank": false,
+        "source": "daily_budget",
+        "reason": "第二低估且处于深度便宜区（60日均线偏离-7.80%，低于-4%深度线），按2.0x加买（受单日300元封顶约束，截断为100元）"
+      }
+    ],
+    "rebalance_buys": [],
+    "sells": [],
+    "blocked_sells": [],
+    "intraday_blocked": [],
+    "valuation_alerts": [],
+    "board": [
+      {
+        "code": "460300",
+        "thscode": "460300.OF",
+        "name": "华泰柏瑞沪深300ETF联接A",
+        "track_name": "沪深300",
+        "asset_class": "equity",
+        "valuation_mode": "pe5y",
+        "pe5y": 68.57,
+        "pe5y_delta": -2.13,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -2.79,
+        "intraday_pct": 0.1,
+        "intraday_blocked": false,
+        "status_label": "中等",
+        "current_weight_pct": 0.0,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "001052",
+        "thscode": "001052.OF",
+        "name": "华夏中证500ETF联接A",
+        "track_name": "中证500",
+        "asset_class": "equity",
+        "valuation_mode": "pe5y",
+        "pe5y": 56.08,
+        "pe5y_delta": -0.05,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -2.11,
+        "intraday_pct": 0.08,
+        "intraday_blocked": false,
+        "status_label": "中等",
+        "current_weight_pct": 0.0,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "110026",
+        "thscode": "110026.OF",
+        "name": "易方达创业板ETF联接A",
+        "track_name": "创业板指",
+        "asset_class": "equity",
+        "valuation_mode": "pe5y",
+        "pe5y": 9.86,
+        "pe5y_delta": 1.75,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -9.14,
+        "intraday_pct": 0.67,
+        "intraday_blocked": false,
+        "status_label": "很便宜",
+        "current_weight_pct": 50.2,
+        "buy_amount": 200.0,
+        "multiplier": 2.0,
+        "is_piggybank": false,
+        "today_action": "买入 200 元 (2x)"
+      },
+      {
+        "code": "011614",
+        "thscode": "011614.OF",
+        "name": "工银瑞信上证科创板50成份ETF联接A",
+        "track_name": "科创50",
+        "asset_class": "equity",
+        "valuation_mode": "bias60",
+        "pe5y": null,
+        "pe5y_delta": null,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -0.54,
+        "intraday_pct": 0.61,
+        "intraday_blocked": false,
+        "status_label": "中等",
+        "current_weight_pct": 16.7,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "012643",
+        "thscode": "012643.OF",
+        "name": "招商中证红利ETF联接A",
+        "track_name": "中证红利",
+        "asset_class": "equity",
+        "valuation_mode": "pe5y",
+        "pe5y": 96.77,
+        "pe5y_delta": 0.0,
+        "pe5y_jump_alert": false,
+        "bias60_pct": 1.31,
+        "intraday_pct": null,
+        "intraday_blocked": false,
+        "status_label": "偏贵",
+        "current_weight_pct": 0.0,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "050025",
+        "thscode": "050025.OF",
+        "name": "博时标普500ETF联接A",
+        "track_name": "标普500",
+        "asset_class": "equity",
+        "valuation_mode": "bias60",
+        "pe5y": null,
+        "pe5y_delta": null,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -7.8,
+        "intraday_pct": null,
+        "intraday_blocked": false,
+        "status_label": "很便宜",
+        "current_weight_pct": 0.0,
+        "buy_amount": 100.0,
+        "multiplier": 1.0,
+        "is_piggybank": false,
+        "today_action": "买入 100 元"
+      },
+      {
+        "code": "002610",
+        "thscode": "002610.OF",
+        "name": "博时黄金ETF联接A",
+        "track_name": "黄金",
+        "asset_class": "gold",
+        "valuation_mode": "bias60",
+        "pe5y": null,
+        "pe5y_delta": null,
+        "pe5y_jump_alert": false,
+        "bias60_pct": -6.65,
+        "intraday_pct": null,
+        "intraday_blocked": false,
+        "status_label": "偏便宜",
+        "current_weight_pct": 33.1,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "003376",
+        "thscode": "003376.OF",
+        "name": "广发中债7-10年国开债指数A",
+        "track_name": "利率债",
+        "asset_class": "bond",
+        "valuation_mode": "bias60",
+        "pe5y": null,
+        "pe5y_delta": null,
+        "pe5y_jump_alert": false,
+        "bias60_pct": 1.07,
+        "intraday_pct": null,
+        "intraday_blocked": false,
+        "status_label": "合理",
+        "current_weight_pct": 0.0,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": false,
+        "today_action": "观望"
+      },
+      {
+        "code": "070009",
+        "thscode": "070009.OF",
+        "name": "嘉实超短债债券C",
+        "track_name": "超短债",
+        "asset_class": "short_bond",
+        "valuation_mode": "bias60",
+        "pe5y": null,
+        "pe5y_delta": null,
+        "pe5y_jump_alert": false,
+        "bias60_pct": 0.08,
+        "intraday_pct": null,
+        "intraday_blocked": false,
+        "status_label": "存钱罐",
+        "current_weight_pct": 0.0,
+        "buy_amount": 0.0,
+        "multiplier": 0.0,
+        "is_piggybank": true,
+        "today_action": "观望"
+      }
+    ],
+    "portfolio_context": {
+      "total_value_before": 602.71,
+      "defensive_weight_pct": 33.1
+    },
+    "eval_data_date": "2026-12-16",
+    "quota_fallback_notes": [
+      {
+        "track_name": "标普500",
+        "from_code": "050025",
+        "to_code": "519981",
+        "action": "backup_switch",
+        "amount": 100.0,
+        "reason": "aijijin fund subscribe-init --fund-code 050025 失败 (exit=4, code=BUSINESS_API_ERROR): 当前基金状态不允许发起该业务"
+      }
+    ],
+    "_meta": {
+      "mode": "live",
+      "action_summary": "今日买入 2 只共 300 元：创业板指(110026) 200元 2x、标普500(050025) 100元",
+      "total_buy_amount": 300.0,
+      "created_at": "2026-12-17T13:27:06"
+    }
+  },
   "backtest": {
     "summary": {
       "start_date": "2023-12-18",
@@ -7419,13 +8106,6 @@
       }
     ]
   },
-  "risk_summary": {
-    "valuation_alerts": [],
-    "intraday_blocked": [],
-    "eval_data_date": "2026-12-16",
-    "generated_at": "2026-12-17T13:27:06",
-    "latest_curve_date": "2026-12-16"
-  },
   "market_pulse": {
     "equity_avg_pe5y": 57.8,
     "temperature_label": "适中 · 挑便宜买",
@@ -7434,675 +8114,27 @@
     "expensive_count": 1,
     "weekday_cn": "周四"
   },
-  "max_daily_budget": 300.0,
-  "kpis": {
-    "has_live_curve": true,
-    "live_days": 4,
-    "confirmed_invested": 500.0,
-    "total_invested": 900.0,
-    "total_market_value": 502.71,
-    "in_transit_amount": 400.0,
-    "total_assets": 902.71,
-    "total_profit": 2.71,
-    "total_return_pct": 0.54,
-    "live_order_count": 8,
-    "skip_days_count": 0,
-    "today_action_amount": 300.0,
-    "today_buy_count": 2
-  },
-  "max_daily_funds": 3,
-  "recent_orders": [
+  "live_curve": [
     {
-      "amount": 100.0,
-      "trade_date": "2026-12-17",
-      "side": "BUY",
-      "status": "已受理，待基金公司确认",
-      "fund_name": "长信美国标普100等权重指数(QDII)",
-      "fund_code": "519981",
-      "short_name": "长信标普100"
-    },
-    {
-      "amount": 200.0,
-      "trade_date": "2026-12-17",
-      "side": "BUY",
-      "status": "已受理，待基金公司确认",
-      "fund_name": "易方达创业板ETF联接A",
-      "fund_code": "110026",
-      "short_name": "易方达创业板"
-    },
-    {
-      "amount": 100.0,
-      "trade_date": "2026-12-16",
-      "side": "BUY",
-      "status": "已受理，待基金公司确认",
-      "fund_name": "易方达创业板ETF联接A",
-      "fund_code": "110026",
-      "short_name": "易方达创业板"
-    },
-    {
-      "amount": 100.0,
       "trade_date": "2026-12-15",
-      "side": "BUY",
-      "status": "基金公司确认成功",
-      "fund_name": "博时黄金ETF联接A",
-      "fund_code": "002610",
-      "short_name": "博时黄金"
-    },
-    {
-      "amount": 100.0,
-      "trade_date": "2026-12-15",
-      "side": "BUY",
-      "status": "基金公司确认成功",
-      "fund_name": "易方达创业板ETF联接A",
-      "fund_code": "110026",
-      "short_name": "易方达创业板"
-    },
-    {
-      "amount": 100.0,
-      "trade_date": "2026-12-14",
-      "side": "BUY",
-      "status": "基金公司确认成功",
-      "fund_name": "博时黄金ETF联接A",
-      "fund_code": "002610",
-      "short_name": "博时黄金"
-    },
-    {
-      "amount": 100.0,
-      "trade_date": "2026-12-14",
-      "side": "BUY",
-      "status": "基金公司确认成功",
-      "fund_name": "易方达创业板ETF联接A",
-      "fund_code": "110026",
-      "short_name": "易方达创业板"
-    },
-    {
-      "amount": 100.0,
-      "trade_date": "2026-12-14",
-      "side": "BUY",
-      "status": "基金公司确认成功",
-      "fund_name": "工银瑞信上证科创板50成份ETF联接A",
-      "fund_code": "011614",
-      "short_name": "工银瑞信科创50"
-    }
-  ],
-  "mode": "live",
-  "discipline": {
-    "live_trading_days": 4,
-    "buy_days_count": 4,
-    "skip_days_count": 0,
-    "intraday_blocked_count": 0,
-    "rebalance_count": 0,
-    "max_single_track": {
-      "track_name": "创业板指",
-      "amount": 502.46,
-      "pct": 55.7
-    }
-  },
-  "recent_decisions": [
-    {
-      "trade_date": "2026-12-17",
-      "mode": "live",
-      "headline": "今日买入 2 只共 300 元：创业板指(110026) 200元 2x、标普500(050025) 100元",
-      "daily_buy_count": 2,
-      "total_buy_amount": 300.0,
-      "buys": [
-        {
-          "code": "110026",
-          "track_name": "创业板指",
-          "short_name": "易方达创业板",
-          "amount": 200.0
-        },
-        {
-          "code": "050025",
-          "track_name": "标普500",
-          "short_name": "博时标普500",
-          "amount": 100.0
-        }
-      ]
+      "invested_cum": 300.0,
+      "portfolio_value": 300.97,
+      "return_pct": 0.32,
+      "bench_hs300_value": 299.54,
+      "bench_hs300_return_pct": -0.15,
+      "bench_eq_value": 300.27,
+      "bench_eq_return_pct": 0.09
     },
     {
       "trade_date": "2026-12-16",
-      "mode": "live",
-      "headline": "今日买入 1 只共 100 元（每只100元）：创业板指(110026)",
-      "daily_buy_count": 1,
-      "total_buy_amount": 100.0,
-      "buys": [
-        {
-          "code": "110026",
-          "track_name": "创业板指",
-          "short_name": "易方达创业板",
-          "amount": 100.0
-        }
-      ]
-    },
-    {
-      "trade_date": "2026-12-15",
-      "mode": "live",
-      "headline": "今日买入 2 只共 200 元（每只100元）：创业板指(110026)、黄金(002610)",
-      "daily_buy_count": 2,
-      "total_buy_amount": 200.0,
-      "buys": [
-        {
-          "code": "110026",
-          "track_name": "创业板指",
-          "short_name": "易方达创业板",
-          "amount": 100.0
-        },
-        {
-          "code": "002610",
-          "track_name": "黄金",
-          "short_name": "博时黄金",
-          "amount": 100.0
-        }
-      ]
-    },
-    {
-      "trade_date": "2026-12-14",
-      "mode": "live",
-      "headline": "今日买入 3 只共 300 元（每只100元）：科创50(011614)、创业板指(110026)、黄金(002610)",
-      "daily_buy_count": 3,
-      "total_buy_amount": 300.0,
-      "buys": [
-        {
-          "code": "011614",
-          "track_name": "科创50",
-          "short_name": "工银瑞信科创50",
-          "amount": 100.0
-        },
-        {
-          "code": "110026",
-          "track_name": "创业板指",
-          "short_name": "易方达创业板",
-          "amount": 100.0
-        },
-        {
-          "code": "002610",
-          "track_name": "黄金",
-          "short_name": "博时黄金",
-          "amount": 100.0
-        }
-      ]
-    },
-    {
-      "trade_date": "2026-12-13",
-      "mode": "dry-run",
-      "headline": "今日买入 3 只共 300 元（每只100元）：科创50(011608)、创业板指(110026)、黄金(000307)",
-      "daily_buy_count": 3,
-      "total_buy_amount": 300.0,
-      "buys": [
-        {
-          "code": "011608",
-          "track_name": "科创50",
-          "short_name": "易方达科创50",
-          "amount": 100.0
-        },
-        {
-          "code": "110026",
-          "track_name": "创业板指",
-          "short_name": "易方达创业板",
-          "amount": 100.0
-        },
-        {
-          "code": "000307",
-          "track_name": "黄金",
-          "short_name": "易方达黄金",
-          "amount": 100.0
-        }
-      ]
+      "invested_cum": 500.0,
+      "portfolio_value": 502.71,
+      "return_pct": 0.54,
+      "bench_hs300_value": 500.07,
+      "bench_hs300_return_pct": 0.01,
+      "bench_eq_value": 500.47,
+      "bench_eq_return_pct": 0.09
     }
   ],
-  "rules_summary": "9只跨市场资产+超短债存钱罐，单日封顶300元：宽基越跌买越重（1x/1.5x/2x），顺手配黄金+国债稳盘（30%~40%）；全贵时照常存100元进超短债攒弹药，大跌自动免手续费抽弹药抄底，涨贵了卖两成落袋轮动。",
-  "strategy_version": "2.0",
-  "allocation": {
-    "equity_amount": 703.22,
-    "gold_amount": 199.49,
-    "bond_amount": 0.0,
-    "short_bond_amount": 0.0,
-    "gold_bond_amount": 199.49,
-    "defensive_amount": 199.49,
-    "equity_pct": 77.9,
-    "gold_bond_pct": 22.1,
-    "short_bond_pct": 0.0,
-    "defensive_pct": 22.1,
-    "defensive_target_pct": 30.0,
-    "defensive_max_pct": 40.0,
-    "in_transit_orders": [
-      {
-        "trade_date": "2026-12-17",
-        "fund_code": "519981",
-        "fund_name": "长信美国标普100等权重指数(QDII)",
-        "short_name": "长信标普100",
-        "asset_class": "equity",
-        "amount": 100.0,
-        "status": "已受理，待基金公司确认"
-      },
-      {
-        "trade_date": "2026-12-17",
-        "fund_code": "110026",
-        "fund_name": "易方达创业板ETF联接A",
-        "short_name": "易方达创业板",
-        "asset_class": "equity",
-        "amount": 200.0,
-        "status": "已受理，待基金公司确认"
-      },
-      {
-        "trade_date": "2026-12-16",
-        "fund_code": "110026",
-        "fund_name": "易方达创业板ETF联接A",
-        "short_name": "易方达创业板",
-        "asset_class": "equity",
-        "amount": 100.0,
-        "status": "已受理，待基金公司确认"
-      }
-    ]
-  },
-  "returns_summary": {
-    "has_data": true,
-    "live_days": 1,
-    "latest_date": "2026-12-16",
-    "total_profit": 2.71,
-    "total_return_pct": 0.54,
-    "daily_profit": 2.71,
-    "daily_return_delta": 0.54,
-    "alpha_vs_hs300_pct": 0.53,
-    "alpha_vs_eq_pct": 0.45,
-    "max_drawdown_pct": 0.0,
-    "win_days": 1,
-    "loss_days": 0,
-    "flat_days": 0,
-    "win_rate_pct": 100.0,
-    "periods": {
-      "last_5d_pct": null,
-      "last_20d_pct": null,
-      "ytd_pct": 0.54,
-      "since_inception_pct": 0.54
-    },
-    "daily_calendar": [
-      {
-        "date": "2026-12-16",
-        "daily_profit": 2.71,
-        "cum_profit": 2.71,
-        "return_pct": 0.54,
-        "daily_return_delta": 0.54,
-        "alpha_delta": 0.53
-      }
-    ],
-    "all_daily_series": [
-      {
-        "date": "2026-12-16",
-        "daily_profit": 2.71,
-        "cum_profit": 2.71,
-        "return_pct": 0.54,
-        "daily_return_delta": 0.54,
-        "alpha_delta": 0.53
-      }
-    ],
-    "fund_contributions": [
-      {
-        "code": "110026",
-        "track_name": "创业板指",
-        "short_name": "易方达创业板",
-        "profit": 2.46,
-        "profit_pct": 1.23,
-        "market_value": 202.46
-      },
-      {
-        "code": "011614",
-        "track_name": "科创50",
-        "short_name": "工银瑞信科创50",
-        "profit": 0.76,
-        "profit_pct": 0.76,
-        "market_value": 100.76
-      },
-      {
-        "code": "002610",
-        "track_name": "黄金",
-        "short_name": "博时黄金",
-        "profit": -0.51,
-        "profit_pct": -0.26,
-        "market_value": 199.49
-      }
-    ],
-    "calendar_days": [
-      {
-        "date": "2026-12-14",
-        "daily_profit": null,
-        "daily_return_delta": null,
-        "cum_profit": null,
-        "return_pct": null,
-        "alpha_delta": null,
-        "action_badge": "买300",
-        "action_detail": "买入 科创50 + 创业板指 + 黄金（共 300 元）",
-        "buy_count": 3,
-        "buy_amount": 300.0,
-        "blocked_count": 0,
-        "has_pnl": false
-      },
-      {
-        "date": "2026-12-15",
-        "daily_profit": null,
-        "daily_return_delta": null,
-        "cum_profit": null,
-        "return_pct": null,
-        "alpha_delta": null,
-        "action_badge": "买200",
-        "action_detail": "买入 创业板指 + 黄金（共 200 元）",
-        "buy_count": 2,
-        "buy_amount": 200.0,
-        "blocked_count": 0,
-        "has_pnl": false
-      },
-      {
-        "date": "2026-12-16",
-        "daily_profit": 2.71,
-        "daily_return_delta": 0.54,
-        "cum_profit": 2.71,
-        "return_pct": 0.54,
-        "alpha_delta": 0.53,
-        "action_badge": "买100",
-        "action_detail": "买入 创业板指（共 100 元）",
-        "buy_count": 1,
-        "buy_amount": 100.0,
-        "blocked_count": 0,
-        "has_pnl": true
-      },
-      {
-        "date": "2026-12-17",
-        "daily_profit": null,
-        "daily_return_delta": null,
-        "cum_profit": null,
-        "return_pct": null,
-        "alpha_delta": null,
-        "action_badge": "买300",
-        "action_detail": "买入 创业板指 + 标普500（共 300 元）",
-        "buy_count": 2,
-        "buy_amount": 300.0,
-        "blocked_count": 0,
-        "has_pnl": false
-      }
-    ]
-  },
-  "holdings": [
-    {
-      "code": "110026",
-      "thscode": "110026.OF",
-      "name": "易方达创业板ETF联接A",
-      "market_value": 202.46,
-      "in_transit_buy": 100.0,
-      "total_amount": 302.46,
-      "shares": 81.57,
-      "profit": 2.46,
-      "profit_pct": 1.23,
-      "track_name": "创业板指",
-      "short_name": "易方达创业板",
-      "asset_class": "equity"
-    },
-    {
-      "code": "002610",
-      "thscode": "002610.OF",
-      "name": "博时黄金ETF联接A",
-      "market_value": 199.49,
-      "in_transit_buy": 0.0,
-      "total_amount": 199.49,
-      "shares": 77.09,
-      "profit": -0.51,
-      "profit_pct": -0.26,
-      "track_name": "黄金",
-      "short_name": "博时黄金",
-      "asset_class": "gold"
-    },
-    {
-      "code": "011614",
-      "thscode": "011614.OF",
-      "name": "工银瑞信上证科创板50成份ETF联接A",
-      "market_value": 100.76,
-      "in_transit_buy": 0.0,
-      "total_amount": 100.76,
-      "shares": 94.19,
-      "profit": 0.76,
-      "profit_pct": 0.76,
-      "track_name": "科创50",
-      "short_name": "工银瑞信科创50",
-      "asset_class": "equity"
-    }
-  ],
-  "latest_decision": {
-    "trade_date": "2026-12-17",
-    "strategy_version": "2.0",
-    "headline": "今日买入 2 只共 300 元：创业板指(110026) 200元 2x、标普500(050025) 100元",
-    "daily_buy_count": 2,
-    "daily_new_cash": 300.0,
-    "rebalance_cash_used": 0,
-    "total_buy_amount": 300.0,
-    "buys": [
-      {
-        "thscode": "110026.OF",
-        "code": "110026",
-        "name": "易方达创业板ETF联接A",
-        "track_name": "创业板指",
-        "asset_class": "equity",
-        "amount": 200.0,
-        "multiplier": 2.0,
-        "is_piggybank": false,
-        "source": "daily_budget",
-        "reason": "全池估值最便宜（近5年PE分位9.9%，低于50%低估线），且60日均线偏离-9.14%未追高，触发2.0x低估加码"
-      },
-      {
-        "thscode": "050025.OF",
-        "code": "050025",
-        "name": "博时标普500ETF联接A",
-        "track_name": "标普500",
-        "asset_class": "equity",
-        "amount": 100.0,
-        "multiplier": 1.0,
-        "is_piggybank": false,
-        "source": "daily_budget",
-        "reason": "第二低估且处于深度便宜区（60日均线偏离-7.80%，低于-4%深度线），按2.0x加买（受单日300元封顶约束，截断为100元）"
-      }
-    ],
-    "rebalance_buys": [],
-    "sells": [],
-    "blocked_sells": [],
-    "intraday_blocked": [],
-    "valuation_alerts": [],
-    "board": [
-      {
-        "code": "460300",
-        "thscode": "460300.OF",
-        "name": "华泰柏瑞沪深300ETF联接A",
-        "track_name": "沪深300",
-        "asset_class": "equity",
-        "valuation_mode": "pe5y",
-        "pe5y": 68.57,
-        "pe5y_delta": -2.13,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -2.79,
-        "intraday_pct": 0.1,
-        "intraday_blocked": false,
-        "status_label": "中等",
-        "current_weight_pct": 0.0,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "001052",
-        "thscode": "001052.OF",
-        "name": "华夏中证500ETF联接A",
-        "track_name": "中证500",
-        "asset_class": "equity",
-        "valuation_mode": "pe5y",
-        "pe5y": 56.08,
-        "pe5y_delta": -0.05,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -2.11,
-        "intraday_pct": 0.08,
-        "intraday_blocked": false,
-        "status_label": "中等",
-        "current_weight_pct": 0.0,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "110026",
-        "thscode": "110026.OF",
-        "name": "易方达创业板ETF联接A",
-        "track_name": "创业板指",
-        "asset_class": "equity",
-        "valuation_mode": "pe5y",
-        "pe5y": 9.86,
-        "pe5y_delta": 1.75,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -9.14,
-        "intraday_pct": 0.67,
-        "intraday_blocked": false,
-        "status_label": "很便宜",
-        "current_weight_pct": 50.2,
-        "buy_amount": 200.0,
-        "multiplier": 2.0,
-        "is_piggybank": false,
-        "today_action": "买入 200 元 (2x)"
-      },
-      {
-        "code": "011614",
-        "thscode": "011614.OF",
-        "name": "工银瑞信上证科创板50成份ETF联接A",
-        "track_name": "科创50",
-        "asset_class": "equity",
-        "valuation_mode": "bias60",
-        "pe5y": null,
-        "pe5y_delta": null,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -0.54,
-        "intraday_pct": 0.61,
-        "intraday_blocked": false,
-        "status_label": "中等",
-        "current_weight_pct": 16.7,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "012643",
-        "thscode": "012643.OF",
-        "name": "招商中证红利ETF联接A",
-        "track_name": "中证红利",
-        "asset_class": "equity",
-        "valuation_mode": "pe5y",
-        "pe5y": 96.77,
-        "pe5y_delta": 0.0,
-        "pe5y_jump_alert": false,
-        "bias60_pct": 1.31,
-        "intraday_pct": null,
-        "intraday_blocked": false,
-        "status_label": "偏贵",
-        "current_weight_pct": 0.0,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "050025",
-        "thscode": "050025.OF",
-        "name": "博时标普500ETF联接A",
-        "track_name": "标普500",
-        "asset_class": "equity",
-        "valuation_mode": "bias60",
-        "pe5y": null,
-        "pe5y_delta": null,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -7.8,
-        "intraday_pct": null,
-        "intraday_blocked": false,
-        "status_label": "很便宜",
-        "current_weight_pct": 0.0,
-        "buy_amount": 100.0,
-        "multiplier": 1.0,
-        "is_piggybank": false,
-        "today_action": "买入 100 元"
-      },
-      {
-        "code": "002610",
-        "thscode": "002610.OF",
-        "name": "博时黄金ETF联接A",
-        "track_name": "黄金",
-        "asset_class": "gold",
-        "valuation_mode": "bias60",
-        "pe5y": null,
-        "pe5y_delta": null,
-        "pe5y_jump_alert": false,
-        "bias60_pct": -6.65,
-        "intraday_pct": null,
-        "intraday_blocked": false,
-        "status_label": "偏便宜",
-        "current_weight_pct": 33.1,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "003376",
-        "thscode": "003376.OF",
-        "name": "广发中债7-10年国开债指数A",
-        "track_name": "利率债",
-        "asset_class": "bond",
-        "valuation_mode": "bias60",
-        "pe5y": null,
-        "pe5y_delta": null,
-        "pe5y_jump_alert": false,
-        "bias60_pct": 1.07,
-        "intraday_pct": null,
-        "intraday_blocked": false,
-        "status_label": "合理",
-        "current_weight_pct": 0.0,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": false,
-        "today_action": "观望"
-      },
-      {
-        "code": "070009",
-        "thscode": "070009.OF",
-        "name": "嘉实超短债债券C",
-        "track_name": "超短债",
-        "asset_class": "short_bond",
-        "valuation_mode": "bias60",
-        "pe5y": null,
-        "pe5y_delta": null,
-        "pe5y_jump_alert": false,
-        "bias60_pct": 0.08,
-        "intraday_pct": null,
-        "intraday_blocked": false,
-        "status_label": "存钱罐",
-        "current_weight_pct": 0.0,
-        "buy_amount": 0.0,
-        "multiplier": 0.0,
-        "is_piggybank": true,
-        "today_action": "观望"
-      }
-    ],
-    "portfolio_context": {
-      "total_value_before": 602.71,
-      "defensive_weight_pct": 33.1
-    },
-    "eval_data_date": "2026-12-16",
-    "quota_fallback_notes": [
-      {
-        "track_name": "标普500",
-        "from_code": "050025",
-        "to_code": "519981",
-        "action": "backup_switch",
-        "amount": 100.0,
-        "reason": "aijijin fund subscribe-init --fund-code 050025 失败 (exit=4, code=BUSINESS_API_ERROR): 当前基金状态不允许发起该业务"
-      }
-    ]
-  },
-  "unit_amount": 100.0,
-  "generated_at": "2026-12-17T13:27:06"
+  "rules_summary": "9只跨市场资产+超短债存钱罐，单日封顶300元：宽基越跌买越重（1x/1.5x/2x），顺手配黄金+国债稳盘（30%~40%）；全贵时照常存100元进超短债攒弹药，大跌自动免手续费抽弹药抄底，涨贵了卖两成落袋轮动。"
 }
