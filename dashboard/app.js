@@ -7,9 +7,17 @@
     "011614": "工银瑞信科创50",
     "012643": "招商中证红利",
     "050025": "博时标普500",
-    "519981": "长信标普100",
-    "096001": "大成标普500等权",
     "017641": "摩根标普500",
+    "007721": "天弘标普500",
+    "018064": "华夏标普500",
+    "161125": "易方达标普500",
+    "016452": "南方纳指100",
+    "160213": "国泰纳指100",
+    "012752": "建信纳指100",
+    "270042": "广发纳指100",
+    "000834": "大成纳指100",
+    "096001": "大成标普500等权",
+    "519981": "长信标普100等权",
     "002610": "博时黄金",
     "003376": "广发国开债",
     "070009": "嘉实超短债",
@@ -24,10 +32,18 @@
     "110026": "创业板",
     "011614": "科创50",
     "012643": "中证红利",
-    "050025": "标普500",
-    "519981": "标普500",
-    "096001": "标普500",
-    "017641": "标普500",
+    "050025": "美股宽基",
+    "017641": "美股宽基",
+    "007721": "美股宽基",
+    "018064": "美股宽基",
+    "161125": "美股宽基",
+    "016452": "美股宽基",
+    "160213": "美股宽基",
+    "012752": "美股宽基",
+    "270042": "美股宽基",
+    "000834": "美股宽基",
+    "096001": "美股宽基",
+    "519981": "美股宽基",
     "002610": "黄金",
     "003376": "国开债",
     "070009": "超短债",
@@ -66,6 +82,8 @@
     calMonth: null,
     calMetric: "pct", // "pct" | "amt"
     calSelectedDate: null,
+    usQuotaExpanded: false,
+    expandedHoldingTracks: {},
     data: null,
   };
 
@@ -337,7 +355,10 @@
         .map((it) => {
           const isSell = Boolean(it.sell_amount);
           const bInfo = boardMap[it.code] || {};
-          const sName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
+          const basketLegs = Array.isArray(it.basket_legs) ? it.basket_legs : [];
+          const basketSummary = String(it.basket_summary || "").trim();
+          const baseName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
+          const sName = (!isSell && basketLegs.length > 1) ? `${baseName}（拼盘）` : baseName;
           const tag = posterPlainTag(it, bInfo);
           const amtNum = Number(isSell ? it.sell_amount : it.amount || 100);
           const isReload = isSell && (it.sell_kind === "piggybank_reload" || it.asset_class === "short_bond");
@@ -353,16 +374,31 @@
             const bVal = Number(bInfo.bias60_pct);
             metricSub = `60 日均线偏离 ${bVal >= 0 ? "+" : ""}${bVal.toFixed(1)}%`;
           }
-          return `
-            <div class="poster-row ${isSell ? "is-sell" : ""}">
-              <div class="poster-row-left">
-                <div class="poster-row-main">
-                  <span class="poster-row-name">${esc(sName)}</span>
-                  <span class="poster-plain-tag ${tag.cls}">${esc(tag.text)}</span>
-                </div>
-                ${metricSub ? `<div class="poster-row-metric num">${esc(metricSub)}</div>` : ""}
+          let basketDetailHtml = "";
+          if (!isSell && (basketSummary || basketLegs.length > 0)) {
+            const detailTxt =
+              basketSummary ||
+              basketLegs.map((lg) => `${lg.short_name || shortName(lg.code, lg.name)} ${Number(lg.amount || 0).toFixed(0)}元`).join(" + ");
+            basketDetailHtml = `
+              <div class="poster-basket-detail">
+                <span class="basket-detail-label">明细</span>
+                <span class="basket-detail-text">${esc(detailTxt)}</span>
               </div>
-              <span class="poster-amt num ${isSell ? "is-sell" : ""}">${amtTxt}</span>
+            `;
+          }
+          return `
+            <div class="poster-row-wrap">
+              <div class="poster-row ${isSell ? "is-sell" : ""}">
+                <div class="poster-row-left">
+                  <div class="poster-row-main">
+                    <span class="poster-row-name">${esc(sName)}</span>
+                    <span class="poster-plain-tag ${tag.cls}">${esc(tag.text)}</span>
+                  </div>
+                  ${metricSub ? `<div class="poster-row-metric num">${esc(metricSub)}</div>` : ""}
+                </div>
+                <span class="poster-amt num ${isSell ? "is-sell" : ""}">${amtTxt}</span>
+              </div>
+              ${basketDetailHtml}
             </div>
           `;
         })
@@ -573,13 +609,13 @@
         <span class="thermo-tick" style="left:50%" title="50% 低估起买线 (1x)"></span>
         <span class="thermo-tick" style="left:75%" title="75% 偏贵止盈线"></span>
       `;
-    } else if (!isDefensive && row.track_name === "标普500") {
+    } else if (!isDefensive && (row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500")) {
       // Scale [-10%, +10%]: -4% -> 30%, 0% -> 50%, +8% -> 90%
       dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
       ticksHtml = `
-        <span class="thermo-tick" style="left:30%" title="-4% 标普深度低估 (1.5x)"></span>
+        <span class="thermo-tick" style="left:30%" title="-4% 美股深度低估 (1.5x)"></span>
         <span class="thermo-tick" style="left:50%" title="0% 标普60日均线低估起买"></span>
-        <span class="thermo-tick" style="left:90%" title="+8% 标普偏贵止盈线"></span>
+        <span class="thermo-tick" style="left:90%" title="+8% 美股偏贵止盈线"></span>
       `;
     } else if (!isDefensive) {
       // STAR 50 / MA60 equity scale [-12%, +12%]: -10% -> 8.3%, -6% -> 25%, -3% -> 37.5%, +10% -> 91.7%
@@ -615,11 +651,16 @@
       : "action-pill";
     const buyAmt = Number(row.buy_amount || 100);
     const mult = Number(row.multiplier || 1);
+    const legCnt = Number(row.basket_leg_count || 0);
     let pillTxt = "观望";
     if (isPiggySave) {
       pillTxt = `存${buyAmt.toFixed(0)}元`;
     } else if (isBuy) {
-      pillTxt = mult > 1 ? `+${buyAmt.toFixed(0)}元(${mult}x)` : `+${buyAmt.toFixed(0)}元`;
+      if (legCnt > 1) {
+        pillTxt = `+${buyAmt.toFixed(0)}元·拼盘${legCnt}只`;
+      } else {
+        pillTxt = mult > 1 ? `+${buyAmt.toFixed(0)}元(${mult}x)` : `+${buyAmt.toFixed(0)}元`;
+      }
     } else if (isReload) {
       pillTxt = action.replace(" ", "");
     } else if (isSell) {
@@ -633,7 +674,7 @@
       metricTxt = `全贵存100 · 深跌抽25%`;
     } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
       metricTxt = `PE分位 ${Number(row.pe5y).toFixed(1)}% · <50%低估`;
-    } else if (!isDefensive && row.track_name === "标普500") {
+    } else if (!isDefensive && (row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500")) {
       metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤0%低估`;
     } else if (!isDefensive) {
       metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤-3%低估`;
@@ -685,6 +726,44 @@
         ? Number(pulse.equity_avg_pe5y)
         : null;
 
+    const qm = data.us_quota_monitor || dec.us_quota_monitor || null;
+    let quotaStripHtml = "";
+    if (qm && qm.summary_line) {
+      const isCapped = qm.mode === "capped_100" || Number(qm.core_avail || 0) < 100;
+      const canExpand = !state.shotMode && Array.isArray(qm.funds) && qm.funds.length > 0;
+      const expanded = canExpand && Boolean(state.usQuotaExpanded);
+      const drawerRows = expanded
+        ? qm.funds
+            .map((f) => {
+              const limTxt = f.open_for_buy
+                ? f.unlimited || Number(f.daily_limit || 0) >= 99999
+                  ? "不限额"
+                  : `${Number(f.daily_limit || 0).toFixed(0)}元/日`
+                : "暂停";
+              const stCls = f.open_for_buy ? "is-open" : "is-closed";
+              return `
+                <div class="us-quota-fund-row">
+                  <span class="uq-tier">T${esc(f.tier)}</span>
+                  <span class="uq-name">${esc(f.short_name || f.name)} <small class="muted num">${esc(f.code)}</small></span>
+                  <span class="uq-status ${stCls}">${esc(f.purchase_status || "--")}</span>
+                  <span class="uq-limit num ${stCls}">${esc(limTxt)}</span>
+                </div>
+              `;
+            })
+            .join("")
+        : "";
+      quotaStripHtml = `
+        <div class="us-quota-wrap">
+          <div class="us-quota-strip ${isCapped ? "is-capped" : "is-open"} ${canExpand ? "is-clickable" : ""}" id="usQuotaToggle" ${canExpand ? 'role="button" tabindex="0"' : ""}>
+            <span class="us-quota-badge">${esc(qm.status_badge || (isCapped ? "限额紧张 · 封顶100" : "额度充裕 · 买满即止"))}</span>
+            <span class="us-quota-text num">${esc(qm.summary_line)}</span>
+            ${canExpand ? `<span class="us-quota-chevron">${expanded ? "收起 ▴" : "全池 ▾"}</span>` : ""}
+          </div>
+          ${expanded ? `<div class="us-quota-drawer">${drawerRows}</div>` : ""}
+        </div>
+      `;
+    }
+
     box.innerHTML = `
       <div class="radar-head">
         <div class="radar-head-top">
@@ -692,7 +771,7 @@
           <span class="radar-date num">${esc(dec.trade_date || "--")}</span>
         </div>
         <div class="radar-head-sub">
-          <div class="card-sub">A股宽基看近 5 年 PE 分位 · 科创50/标普500/金债看 60 日均线 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
+          <div class="card-sub">A股宽基看近 5 年 PE 分位 · 科创50/美股宽基/金债看 60 日均线 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
           ${avgTemp !== null ? `<span class="radar-temp-pill num">宽基均温 <strong>${avgTemp.toFixed(1)}°</strong></span>` : ""}
         </div>
       </div>
@@ -716,11 +795,28 @@
         </div>
       </div>
 
+      ${quotaStripHtml}
+
       <div class="card-watermark">
         <span class="wm-brand">两点半不看盘</span>
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
+
+    const toggleEl = document.getElementById("usQuotaToggle");
+    if (toggleEl && !state.shotMode) {
+      const onToggle = () => {
+        state.usQuotaExpanded = !state.usQuotaExpanded;
+        renderRadar(data);
+      };
+      toggleEl.addEventListener("click", onToggle);
+      toggleEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onToggle();
+        }
+      });
+    }
   }
 
   function buildMonthWeekdayCells(monthKey, dayMap) {
@@ -850,6 +946,9 @@
         selRec.has_pnl && selRec.alpha_delta != null
           ? ` · 相对沪深300 <strong class="${Number(selRec.alpha_delta) >= 0 ? "up" : "down"}">${fmtPct(selRec.alpha_delta, 2)}</strong>`
           : "";
+      const basketPart = selRec.basket_detail
+        ? `<div class="cal-detail-basket">美股拼盘：${esc(selRec.basket_detail)}</div>`
+        : "";
       detailHtml = `
         <div class="cal-detail-strip">
           <div class="cal-detail-top num">
@@ -857,6 +956,7 @@
             <span>${pnlPart}${alphaPart}</span>
           </div>
           <div class="cal-detail-desc">${esc(selRec.action_detail || "")}</div>
+          ${basketPart}
         </div>
       `;
     } else {
@@ -1384,60 +1484,92 @@
     const kpis = data.kpis || {};
     const boardMap = buildBoardMap(data);
 
-    // Aggregate in-transit buy amounts by fund code so both confirmed & brand-new in-transit positions are shown.
-    const transitByCode = {};
-    inTransit.forEach((o) => {
-      const c = String(o.fund_code || "");
-      if (!c) return;
-      if (!transitByCode[c]) {
-        transitByCode[c] = {
-          code: c,
-          track_name: indexTrackName(c, "", o.short_name),
-          amount: 0,
-          status: o.status || "已受理，待T+1确认",
-        };
-      }
-      transitByCode[c].amount += Number(o.amount || 0);
-    });
-
+    const grouped = Array.isArray(data.holdings_grouped) && data.holdings_grouped.length > 0 ? data.holdings_grouped : null;
     const merged = [];
-    const seenCodes = new Set();
-    holdings.forEach((h) => {
-      const c = String(h.code || "");
-      seenCodes.add(c);
-      const mv = Number(h.market_value || 0);
-      const tAmt = Math.max(Number(h.in_transit_buy || 0), Number(transitByCode[c] ? transitByCode[c].amount : 0));
-      const totalAmt = mv + tAmt;
-      const pnl = Number(h.profit || 0);
-      const pct = Number(h.profit_pct || 0);
-      merged.push({
-        code: c,
-        trackName: indexTrackName(c, h.track_name, shortName(c, h.name, h.short_name)),
-        mv,
-        inTransitBuy: tAmt,
-        totalAmt,
-        pnl,
-        pct,
-        confirmed: true,
+    if (grouped) {
+      grouped.forEach((g) => {
+        merged.push({
+          key: String(g.track_id || g.track_name || g.code || ""),
+          code: String(g.code || ""),
+          trackName: String(g.track_name || indexTrackName(g.code, "", g.short_name)),
+          fundLabel: String(g.short_name || shortName(g.code, "", "")),
+          mv: Number(g.market_value || 0),
+          inTransitBuy: Number(g.in_transit_buy || 0),
+          totalAmt: Number(g.total_amount || 0),
+          pnl: Number(g.profit || 0),
+          pct: g.profit_pct === null || g.profit_pct === undefined ? null : Number(g.profit_pct),
+          confirmed: Boolean(g.confirmed),
+          isBasket: Boolean(g.is_basket) && Array.isArray(g.children) && g.children.length > 0,
+          children: Array.isArray(g.children) ? g.children : [],
+          compactSummary: String(g.compact_summary || ""),
+        });
       });
-    });
-
-    Object.keys(transitByCode).forEach((c) => {
-      if (seenCodes.has(c)) return;
-      const t = transitByCode[c];
-      merged.push({
-        code: c,
-        trackName: t.track_name,
-        mv: 0,
-        inTransitBuy: t.amount,
-        totalAmt: t.amount,
-        pnl: 0,
-        pct: null,
-        confirmed: false,
+    } else {
+      // Aggregate in-transit buy amounts by fund code so both confirmed & brand-new in-transit positions are shown.
+      const transitByCode = {};
+      inTransit.forEach((o) => {
+        const c = String(o.fund_code || "");
+        if (!c) return;
+        if (!transitByCode[c]) {
+          transitByCode[c] = {
+            code: c,
+            track_name: indexTrackName(c, "", o.short_name),
+            fundLabel: shortName(c, o.fund_name, o.short_name),
+            amount: 0,
+            status: o.status || "已受理，待T+1确认",
+          };
+        }
+        transitByCode[c].amount += Number(o.amount || 0);
       });
-    });
 
-    merged.sort((a, b) => b.totalAmt - a.totalAmt);
+      const seenCodes = new Set();
+      holdings.forEach((h) => {
+        const c = String(h.code || "");
+        seenCodes.add(c);
+        const mv = Number(h.market_value || 0);
+        const tAmt = Math.max(Number(h.in_transit_buy || 0), Number(transitByCode[c] ? transitByCode[c].amount : 0));
+        const totalAmt = mv + tAmt;
+        const pnl = Number(h.profit || 0);
+        const pct = Number(h.profit_pct || 0);
+        merged.push({
+          key: c,
+          code: c,
+          trackName: indexTrackName(c, h.track_name, shortName(c, h.name, h.short_name)),
+          fundLabel: shortName(c, h.name, h.short_name),
+          mv,
+          inTransitBuy: tAmt,
+          totalAmt,
+          pnl,
+          pct,
+          confirmed: true,
+          isBasket: false,
+          children: [],
+          compactSummary: "",
+        });
+      });
+
+      Object.keys(transitByCode).forEach((c) => {
+        if (seenCodes.has(c)) return;
+        const t = transitByCode[c];
+        merged.push({
+          key: c,
+          code: c,
+          trackName: t.track_name,
+          fundLabel: t.fundLabel || t.track_name,
+          mv: 0,
+          inTransitBuy: t.amount,
+          totalAmt: t.amount,
+          pnl: 0,
+          pct: null,
+          confirmed: false,
+          isBasket: false,
+          children: [],
+          compactSummary: "",
+        });
+      });
+
+      merged.sort((a, b) => b.totalAmt - a.totalAmt);
+    }
 
     if (merged.length > 0) {
       const sumTotal = merged.reduce((acc, item) => acc + item.totalAmt, 0);
@@ -1481,21 +1613,63 @@
           const pnlHtml = item.confirmed
             ? `<div class="data-row-pnl ${cls}">${fmtSignedMoney(item.pnl)} (${fmtPct(item.pct)})</div>`
             : `<div class="data-row-pnl muted">待确认份额</div>`;
+
+          const isExpanded = !state.shotMode && item.isBasket && Boolean(state.expandedHoldingTracks[item.key]);
+          const titleHtml = item.isBasket
+            ? state.shotMode
+              ? `<span>${esc(item.trackName)}（拼盘 ${item.children.length}只）</span>`
+              : `<button type="button" class="holding-basket-toggle" data-holding-toggle="${esc(item.key)}">${esc(item.trackName)} <span class="basket-arrow">${isExpanded ? "▾" : "▸"}</span> <span class="basket-cnt">(${item.children.length}只)</span></button>`
+            : `<span>${esc(item.trackName)}</span>`;
+
+          const fundLineHtml = item.isBasket
+            ? `<div class="holding-basket-compact muted num">在持：${esc(item.compactSummary || item.children.map((ch) => `${ch.short_name} ${Number(ch.total_amount || 0).toFixed(0)}元`).join(" + "))}</div>`
+            : `<div class="data-row-fund muted num" style="font-size:11.5px;margin-top:2px;">${esc(item.fundLabel)} · ${esc(item.code)}</div>`;
+
+          let childrenHtml = "";
+          if (isExpanded) {
+            const cRows = item.children
+              .map((ch) => {
+                const cPnl = Number(ch.profit || 0);
+                const cCls = cPnl > 0 ? "up" : cPnl < 0 ? "down" : "muted";
+                const cPnlTxt = ch.confirmed
+                  ? `${fmtSignedMoney(cPnl)} (${fmtPct(ch.profit_pct)})`
+                  : "在途待确认";
+                return `
+                  <div class="holding-child-row">
+                    <div class="holding-child-left">
+                      ${ch.tier ? `<span class="uq-tier">T${esc(ch.tier)}</span>` : ""}
+                      <span class="holding-child-name">${esc(ch.short_name)}</span>
+                      <span class="holding-child-code muted num">${esc(ch.code)}</span>
+                    </div>
+                    <div class="holding-child-right num">
+                      <span>${fmtMoney(ch.total_amount)}</span>
+                      <span class="${cCls}">${cPnlTxt}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("");
+            childrenHtml = `<div class="holding-children-panel">${cRows}</div>`;
+          }
+
           return `
-            <div class="data-row">
-              <div class="data-row-main">
-                <div class="data-row-title">
-                  <span>${esc(item.trackName)}</span>
-                  <span class="muted num workbench-only" style="font-size:11.5px;font-weight:500;">${esc(item.code)}</span>
-                  ${stHtml}
+            <div class="data-row-block">
+              <div class="data-row">
+                <div class="data-row-main">
+                  <div class="data-row-title">
+                    ${titleHtml}
+                    ${stHtml}
+                  </div>
+                  ${fundLineHtml}
+                  <div class="data-row-sub num">仓位占比 ${wt.toFixed(1)}%${subExtra}</div>
+                  <div class="weight-bar"><div class="weight-bar-fill" style="width:${Math.min(100, wt).toFixed(1)}%"></div></div>
                 </div>
-                <div class="data-row-sub num">仓位占比 ${wt.toFixed(1)}%${subExtra}</div>
-                <div class="weight-bar"><div class="weight-bar-fill" style="width:${Math.min(100, wt).toFixed(1)}%"></div></div>
+                <div class="data-row-right num">
+                  <div class="data-row-val">${fmtMoney(item.totalAmt)}</div>
+                  ${pnlHtml}
+                </div>
               </div>
-              <div class="data-row-right num">
-                <div class="data-row-val">${fmtMoney(item.totalAmt)}</div>
-                ${pnlHtml}
-              </div>
+              ${childrenHtml}
             </div>
           `;
         })
@@ -1517,9 +1691,17 @@
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
           <span class="wm-brand">每日实盘账本</span>
-          <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 仅展示指数方向，不构成投资建议</span>
+          <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 实盘持仓记录，不构成投资建议</span>
         </div>
       `;
+
+      box.querySelectorAll("[data-holding-toggle]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const k = btn.dataset.holdingToggle;
+          state.expandedHoldingTracks[k] = !state.expandedHoldingTracks[k];
+          renderHoldings(data);
+        });
+      });
       return;
     }
 
