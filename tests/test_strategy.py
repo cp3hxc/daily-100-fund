@@ -841,6 +841,43 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(by_date["2026-12-15"], "买200")
         self.assertEqual(by_date["2026-12-16"], "买100")
 
+    def test_ytd_pct_same_year_inception_and_cross_year(self):
+        same_year_curve = [
+            {
+                "trade_date": "2026-12-16",
+                "invested_cum": 500.0,
+                "portfolio_value": 502.71,
+                "return_pct": 0.54,
+                "bench_hs300_return_pct": 0.01,
+                "bench_eq_return_pct": 0.09,
+            }
+        ]
+        res_same = _compute_returns_summary(same_year_curve, [], 2.71, 0.54)
+        self.assertAlmostEqual(res_same["periods"]["ytd_pct"], 0.54, places=2)
+        self.assertAlmostEqual(res_same["periods"]["since_inception_pct"], 0.54, places=2)
+
+        cross_year_curve = [
+            {
+                "trade_date": "2025-12-31",
+                "invested_cum": 1000.0,
+                "portfolio_value": 1100.0,
+                "return_pct": 10.0,
+                "bench_hs300_return_pct": 5.0,
+                "bench_eq_return_pct": 6.0,
+            },
+            {
+                "trade_date": "2026-01-05",
+                "invested_cum": 1100.0,
+                "portfolio_value": 1237.5,
+                "return_pct": 12.5,
+                "bench_hs300_return_pct": 6.0,
+                "bench_eq_return_pct": 7.0,
+            },
+        ]
+        res_cross = _compute_returns_summary(cross_year_curve, [], 137.5, 12.5)
+        self.assertAlmostEqual(res_cross["periods"]["ytd_pct"], 2.5, places=2)
+        self.assertAlmostEqual(res_cross["periods"]["since_inception_pct"], 12.5, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

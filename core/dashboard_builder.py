@@ -447,10 +447,10 @@ def _compute_returns_summary(
     if latest_date:
         cur_year = str(latest_date)[:4]
         ytd_pts = [pt for pt in live_curve if str(pt.get("trade_date") or "")[:4] == cur_year]
+        prev_pts = [pt for pt in live_curve if str(pt.get("trade_date") or "")[:4] < cur_year]
         if ytd_pts:
-            ytd_pct = round(
-                float(ytd_pts[-1].get("return_pct") or 0.0) - float(ytd_pts[0].get("return_pct") or 0.0), 2
-            )
+            baseline = float(prev_pts[-1].get("return_pct") or 0.0) if prev_pts else 0.0
+            ytd_pct = round(float(ytd_pts[-1].get("return_pct") or 0.0) - baseline, 2)
 
     fund_contributions = [
         {

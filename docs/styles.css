@@ -301,8 +301,9 @@ body.shot-mode .card.is-focused {
 
 .card-shot-btn {
   position: absolute;
-  top: 14px;
-  right: 16px;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 5;
   opacity: 0;
   pointer-events: none;
@@ -315,6 +316,7 @@ body.shot-mode .card.is-focused {
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(21, 41, 69, 0.10);
   cursor: pointer;
   transition: opacity 0.15s ease, background-color 0.15s ease;
 }
