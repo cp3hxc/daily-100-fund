@@ -304,7 +304,7 @@ def _build_calendar_days(
             elif only_piggy:
                 action_badge = "存短债"
             elif buy_count > 0:
-                action_badge = f"买{buy_count}"
+                action_badge = f"买{int(round(buy_amount))}" if buy_amount > 0 else f"买{buy_count}"
             else:
                 action_badge = "观望"
 

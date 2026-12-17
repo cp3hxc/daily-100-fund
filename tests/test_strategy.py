@@ -16,6 +16,7 @@ from core.broker_ths import (
 from core.config import load_pool, load_strategy, primary_funds
 from core.fees import calc_fifo_redemption, parse_broker_hold_lots, parse_broker_step_rates
 from core.dashboard_builder import (
+    _build_calendar_days,
     _compute_market_pulse,
     _compute_returns_summary,
     _short_fund_name,
@@ -745,6 +746,100 @@ class StrategyAndCacheTests(unittest.TestCase):
                 fc0 = dash["returns_summary"]["fund_contributions"][0]
                 self.assertEqual(fc0["track_name"], "创业板指")
                 self.assertAlmostEqual(fc0["profit_pct"], 1.23, places=2)
+
+    def test_live_benchmark_replays_confirmed_orders_without_alpha_spike(self):
+        with tempfile.TemporaryDirectory() as td:
+            with Store(Path(td) / "bench_replay.db") as store:
+                for f in self.funds:
+                    c = f["thscode"]
+                    if c == self.pool["benchmark_primary"]["thscode"]:
+                        store.upsert_nav_rows(
+                            c, [("2026-12-14", 2.0754), ("2026-12-15", 2.0722), ("2026-12-16", 2.0744)]
+                        )
+                    else:
+                        store.upsert_nav_rows(
+                            c, [("2026-12-14", 1.00), ("2026-12-15", 1.00), ("2026-12-16", 1.00)]
+                        )
+                # Confirmed: Day 1 300 RMB + Day 2 200 RMB; Day 3 100 RMB still pending
+                store.record_order("2026-12-14", "110026", "创业板", "BUY", 300.0, "基金公司确认成功", "B1", {})
+                store.record_order("2026-12-15", "002610", "黄金", "BUY", 200.0, "基金公司确认成功", "B2", {})
+                store.record_order("2026-12-16", "110026", "创业板", "BUY", 100.0, "已受理，待基金公司确认", "B3", {})
+
+                pt = append_live_benchmark_point(
+                    store=store,
+                    pool=self.pool,
+                    trade_date="2026-12-16",
+                    daily_new_cash=100.0,
+                    real_portfolio_value=502.71,
+                    real_invested_cum=500.0,
+                )
+                self.assertAlmostEqual(pt["return_pct"], 0.54, places=2)
+                self.assertAlmostEqual(pt["bench_hs300_return_pct"], 0.01, places=2)
+                self.assertAlmostEqual(pt["bench_eq_return_pct"], 0.00, places=2)
+                self.assertAlmostEqual(pt["bench_hs300_value"], 500.07, places=1)
+
+    def test_live_benchmark_fallback_uses_real_invested_cum_on_first_point(self):
+        with tempfile.TemporaryDirectory() as td:
+            with Store(Path(td) / "bench_fallback.db") as store:
+                for f in self.funds:
+                    store.upsert_nav_rows(f["thscode"], [("2026-12-16", 2.0)])
+                pt = append_live_benchmark_point(
+                    store=store,
+                    pool=self.pool,
+                    trade_date="2026-12-16",
+                    daily_new_cash=100.0,
+                    real_portfolio_value=502.71,
+                    real_invested_cum=500.0,
+                )
+                self.assertAlmostEqual(pt["bench_hs300_return_pct"], 0.0, places=2)
+                self.assertAlmostEqual(pt["bench_eq_return_pct"], 0.0, places=2)
+                self.assertAlmostEqual(pt["bench_hs300_value"], 500.0, places=2)
+
+    def test_calendar_action_badge_shows_exact_buy_amount(self):
+        decisions = [
+            {
+                "trade_date": "2026-12-16",
+                "_meta": {"mode": "live"},
+                "daily_buy_count": 1,
+                "total_buy_amount": 100.0,
+                "buys": [{"code": "110026", "track_name": "创业板指", "amount": 100.0}],
+                "rebalance_buys": [],
+                "sells": [],
+                "intraday_blocked": [],
+            },
+            {
+                "trade_date": "2026-12-15",
+                "_meta": {"mode": "live"},
+                "daily_buy_count": 2,
+                "total_buy_amount": 200.0,
+                "buys": [
+                    {"code": "110026", "track_name": "创业板指", "amount": 100.0},
+                    {"code": "002610", "track_name": "黄金", "amount": 100.0},
+                ],
+                "rebalance_buys": [],
+                "sells": [],
+                "intraday_blocked": [],
+            },
+            {
+                "trade_date": "2026-12-14",
+                "_meta": {"mode": "live"},
+                "daily_buy_count": 3,
+                "total_buy_amount": 300.0,
+                "buys": [
+                    {"code": "011614", "track_name": "科创50", "amount": 100.0},
+                    {"code": "110026", "track_name": "创业板指", "amount": 100.0},
+                    {"code": "002610", "track_name": "黄金", "amount": 100.0},
+                ],
+                "rebalance_buys": [],
+                "sells": [],
+                "intraday_blocked": [],
+            },
+        ]
+        cal = _build_calendar_days([], decisions, {"110026": "创业板指", "002610": "黄金", "011614": "科创50"})
+        by_date = {x["date"]: x["action_badge"] for x in cal}
+        self.assertEqual(by_date["2026-12-14"], "买300")
+        self.assertEqual(by_date["2026-12-15"], "买200")
+        self.assertEqual(by_date["2026-12-16"], "买100")
 
 
 if __name__ == "__main__":

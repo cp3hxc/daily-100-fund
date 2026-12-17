@@ -283,39 +283,112 @@ def append_live_benchmark_point(
     real_invested_cum: float,
 ) -> Dict[str, Any]:
     """Incrementally update live portfolio vs same-day-same-amount HS300 & Equal-Weight curve."""
+    import json
+
     funds = primary_funds(pool)
     bench_code = pool["benchmark_primary"]["thscode"]
     navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
+    if bench_code not in navs:
+        navs[bench_code] = store.load_nav_series(bench_code)
 
-    def latest_price(code: str) -> float:
-        s = navs.get(code, {})
-        if trade_date in s:
-            return s[trade_date]
-        if s:
-            return s[max(s.keys())]
-        return 1.0
+    def _price_on_or_before(series: Dict[str, float], target_date: str) -> float:
+        if not series:
+            return 1.0
+        if target_date in series:
+            return float(series[target_date])
+        le_dates = [d for d in series.keys() if d <= target_date]
+        if le_dates:
+            return float(series[max(le_dates)])
+        return float(series[min(series.keys())])
 
-    prev = store.get_latest_live_curve_point()
-    hs300_shares = float(prev["bench_hs300_shares"]) if prev else 0.0
-    import json
+    # Primary path: idempotently replay confirmed live orders by exact order date NAV
+    # so benchmark cost basis always matches broker-confirmed invested capital.
+    all_orders = list(reversed(store.list_orders(limit=10000)))
+    confirmed_orders = [
+        o
+        for o in all_orders
+        if Store._is_valid_order_row(o)
+        and Store._is_confirmed_order_row(o)
+        and str(o.get("trade_date") or "") <= trade_date
+        and float(o.get("amount") or 0.0) > 0.0
+    ]
 
-    eq_shares = json.loads(prev["bench_eq_shares_json"]) if prev else {f["thscode"]: 0.0 for f in funds}
+    used_order_replay = False
+    bench_cost = 0.0
+    hs300_shares = 0.0
+    eq_shares: Dict[str, float] = {f["thscode"]: 0.0 for f in funds}
 
-    # Only add shares if this trade_date wasn't already recorded as today's point
-    if not prev or prev["trade_date"] != trade_date:
-        if daily_new_cash > 0:
-            hs300_shares += daily_new_cash / latest_price(bench_code)
-            per_f = daily_new_cash / float(len(funds))
+    if confirmed_orders:
+        for o in confirmed_orders:
+            od = str(o.get("trade_date") or trade_date)
+            amt = float(o.get("amount") or 0.0)
+            side = str(o.get("side") or "").upper()
+            if side == "BUY":
+                p_hs = _price_on_or_before(navs.get(bench_code, {}), od)
+                if p_hs > 0:
+                    hs300_shares += amt / p_hs
+                per_f = amt / float(len(funds)) if funds else 0.0
+                for f in funds:
+                    c = f["thscode"]
+                    p_c = _price_on_or_before(navs.get(c, {}), od)
+                    if p_c > 0:
+                        eq_shares[c] = float(eq_shares.get(c, 0.0)) + per_f / p_c
+                bench_cost += amt
+            elif side == "SELL":
+                p_hs = _price_on_or_before(navs.get(bench_code, {}), od)
+                cur_hs = hs300_shares * p_hs
+                if cur_hs > 0:
+                    ratio = max(0.0, 1.0 - min(amt, cur_hs) / cur_hs)
+                    hs300_shares *= ratio
+                cur_eq = sum(
+                    float(eq_shares.get(f["thscode"], 0.0)) * _price_on_or_before(navs.get(f["thscode"], {}), od)
+                    for f in funds
+                )
+                if cur_eq > 0:
+                    ratio = max(0.0, 1.0 - min(amt, cur_eq) / cur_eq)
+                    for f in funds:
+                        c = f["thscode"]
+                        eq_shares[c] = float(eq_shares.get(c, 0.0)) * ratio
+                bench_cost = max(0.0, bench_cost - amt)
+        if bench_cost > 0:
+            used_order_replay = True
+
+    if not used_order_replay:
+        # Fallback path when no confirmed orders exist in store (e.g. direct unit tests):
+        # ensure benchmark capital tracks real_invested_cum delta instead of partial daily_new_cash.
+        prev = store.get_latest_live_curve_point()
+        hs300_shares = float(prev["bench_hs300_shares"]) if prev else 0.0
+        eq_shares = json.loads(prev["bench_eq_shares_json"]) if prev else {f["thscode"]: 0.0 for f in funds}
+
+        if not prev:
+            cash_in = max(0.0, float(real_invested_cum))
+        elif prev["trade_date"] != trade_date:
+            prev_inv = float(prev.get("invested_cum") or 0.0)
+            cash_in = max(0.0, float(real_invested_cum) - prev_inv)
+        else:
+            cash_in = 0.0
+
+        if cash_in > 0:
+            p_hs = _price_on_or_before(navs.get(bench_code, {}), trade_date)
+            if p_hs > 0:
+                hs300_shares += cash_in / p_hs
+            per_f = cash_in / float(len(funds)) if funds else 0.0
             for f in funds:
                 c = f["thscode"]
-                eq_shares[c] = float(eq_shares.get(c, 0.0)) + per_f / latest_price(c)
+                p_c = _price_on_or_before(navs.get(c, {}), trade_date)
+                if p_c > 0:
+                    eq_shares[c] = float(eq_shares.get(c, 0.0)) + per_f / p_c
 
-    hs300_val = hs300_shares * latest_price(bench_code)
-    eq_val = sum(float(eq_shares.get(f["thscode"], 0.0)) * latest_price(f["thscode"]) for f in funds)
+    hs300_val = hs300_shares * _price_on_or_before(navs.get(bench_code, {}), trade_date)
+    eq_val = sum(
+        float(eq_shares.get(f["thscode"], 0.0)) * _price_on_or_before(navs.get(f["thscode"], {}), trade_date)
+        for f in funds
+    )
 
     ret_pct = ((real_portfolio_value / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
-    hs300_ret = ((hs300_val / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
-    eq_ret = ((eq_val / real_invested_cum - 1.0) * 100.0) if real_invested_cum > 0 else 0.0
+    denom = bench_cost if used_order_replay and bench_cost > 0 else real_invested_cum
+    hs300_ret = ((hs300_val / denom - 1.0) * 100.0) if denom > 0 else 0.0
+    eq_ret = ((eq_val / denom - 1.0) * 100.0) if denom > 0 else 0.0
 
     pt = {
         "trade_date": trade_date,

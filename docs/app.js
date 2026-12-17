@@ -808,7 +808,7 @@
         }
         const isSel = state.calSelectedDate === c.date;
         let toneCls = "is-pending";
-        let valTxt = "待结算";
+        let valTxt = "没收益";
         if (rec.has_pnl) {
           const v = state.calMetric === "pct" ? Number(rec.daily_return_delta || 0) : Number(rec.daily_profit || 0);
           toneCls = v > 0 ? "is-win" : v < 0 ? "is-loss" : "is-flat";
@@ -845,7 +845,7 @@
     if (selRec) {
       const pnlPart = selRec.has_pnl
         ? `日收益 <strong class="${Number(selRec.daily_profit || 0) >= 0 ? "up" : "down"}">${fmtPct(selRec.daily_return_delta, 2)} (${fmtSignedMoney(selRec.daily_profit)})</strong>`
-        : `<span class="muted">在途待 T+1 净值结算</span>`;
+        : `<span class="muted">当日暂无已结算收益</span>`;
       const alphaPart =
         selRec.has_pnl && selRec.alpha_delta != null
           ? ` · 相对沪深300 <strong class="${Number(selRec.alpha_delta) >= 0 ? "up" : "down"}">${fmtPct(selRec.alpha_delta, 2)}</strong>`
@@ -871,7 +871,7 @@
     const winRateTxt = activePnlDays > 0 ? `${((winDays / activePnlDays) * 100).toFixed(1)}%` : "--";
     const monthValTxt =
       pnlCount === 0
-        ? "待结算"
+        ? "没收益"
         : state.calMetric === "pct"
         ? fmtPct(monthRetDelta, 2)
         : fmtSignedMoney(monthProfit);
