@@ -358,7 +358,8 @@
           const basketLegs = Array.isArray(it.basket_legs) ? it.basket_legs : [];
           const basketSummary = String(it.basket_summary || "").trim();
           const baseName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
-          const sName = (!isSell && basketLegs.length > 1) ? `${baseName}（拼盘）` : baseName;
+          const isUsBasket = it.track_id === "sp500" || bInfo.track_id === "sp500" || baseName === "美股宽基" || basketLegs.length > 1;
+          const sName = (!isSell && isUsBasket && !baseName.includes("拼盘")) ? `${baseName}（拼盘）` : baseName;
           const tag = posterPlainTag(it, bInfo);
           const amtNum = Number(isSell ? it.sell_amount : it.amount || 100);
           const isReload = isSell && (it.sell_kind === "piggybank_reload" || it.asset_class === "short_bond");
@@ -378,7 +379,13 @@
           if (!isSell && (basketSummary || basketLegs.length > 0)) {
             const detailTxt =
               basketSummary ||
-              basketLegs.map((lg) => `${lg.short_name || shortName(lg.code, lg.name)} ${Number(lg.amount || 0).toFixed(0)}元`).join(" + ");
+              basketLegs
+                .map((lg) => {
+                  const lgCode = String(lg.code || "").split(".")[0];
+                  const lgName = lg.short_name || shortName(lgCode, lg.name);
+                  return `${lgName}${lgCode ? `(${lgCode})` : ""} ${Number(lg.amount || 0).toFixed(0)}元`;
+                })
+                .join(" + ");
             basketDetailHtml = `
               <div class="poster-basket-detail">
                 <span class="basket-detail-label">明细</span>
@@ -407,7 +414,13 @@
 
     let blockedNoteHtml = "";
     if (blocked.length > 0) {
-      const names = blocked.map((b) => indexTrackName(b.code, b.track_name, "")).filter(Boolean).join("、");
+      const names = blocked
+        .map((b) => {
+          const tn = indexTrackName(b.code, b.track_name, "");
+          return (b.track_id === "sp500" || tn === "美股宽基") ? "美股宽基（拼盘）" : tn;
+        })
+        .filter(Boolean)
+        .join("、");
       blockedNoteHtml = `
         <div class="poster-blocked-note">
           <span>另有 ${blocked.length} 只（${esc(names || "低估宽基")}）盘中急拉 &gt;2% 已跳过</span>
@@ -614,7 +627,7 @@
       dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
       ticksHtml = `
         <span class="thermo-tick" style="left:30%" title="-4% 美股深度低估 (1.5x)"></span>
-        <span class="thermo-tick" style="left:50%" title="0% 标普60日均线低估起买"></span>
+        <span class="thermo-tick" style="left:50%" title="0% 美股宽基60日均线低估起买"></span>
         <span class="thermo-tick" style="left:90%" title="+8% 美股偏贵止盈线"></span>
       `;
     } else if (!isDefensive) {
@@ -687,11 +700,14 @@
       ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
       : "";
 
+    const isUsTrack = row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500";
+    const radarTrackName = isUsTrack ? "美股宽基（拼盘）" : row.track_name;
+
     return `
       <div class="radar-row ${rowCls}">
         <div class="radar-left">
           <div class="radar-left-top">
-            <span class="radar-name">${esc(row.track_name)}</span>
+            <span class="radar-name">${esc(radarTrackName)}</span>
             <span class="radar-tag ${st.cls}">${esc(st.text)}</span>
             ${jumpHtml}
           </div>
@@ -1618,11 +1634,11 @@
           const titleHtml = item.isBasket
             ? state.shotMode
               ? `<span>${esc(item.trackName)}（拼盘 ${item.children.length}只）</span>`
-              : `<button type="button" class="holding-basket-toggle" data-holding-toggle="${esc(item.key)}">${esc(item.trackName)} <span class="basket-arrow">${isExpanded ? "▾" : "▸"}</span> <span class="basket-cnt">(${item.children.length}只)</span></button>`
+              : `<button type="button" class="holding-basket-toggle" data-holding-toggle="${esc(item.key)}">${esc(item.trackName)}（拼盘） <span class="basket-arrow">${isExpanded ? "▾" : "▸"}</span> <span class="basket-cnt">(${item.children.length}只)</span></button>`
             : `<span>${esc(item.trackName)}</span>`;
 
           const fundLineHtml = item.isBasket
-            ? `<div class="holding-basket-compact muted num">在持：${esc(item.compactSummary || item.children.map((ch) => `${ch.short_name} ${Number(ch.total_amount || 0).toFixed(0)}元`).join(" + "))}</div>`
+            ? `<div class="holding-basket-compact muted num">在持：${esc(item.compactSummary || item.children.map((ch) => `${ch.short_name}${ch.code ? `(${ch.code})` : ""} ${Number(ch.total_amount || 0).toFixed(0)}元`).join(" + "))}</div>`
             : `<div class="data-row-fund muted num" style="font-size:11.5px;margin-top:2px;">${esc(item.fundLabel)} · ${esc(item.code)}</div>`;
 
           let childrenHtml = "";
