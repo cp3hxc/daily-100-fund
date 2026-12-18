@@ -316,7 +316,7 @@
         </div>
         <h1 class="poster-headline">等待今日 14:15 发车信号</h1>
         <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>个人小额实盘记录 · 不构成投资建议</span>
         </div>
       `;
@@ -480,7 +480,7 @@
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
@@ -589,7 +589,7 @@
       </div>
 
       <div class="card-watermark" style="margin-top:auto;">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>纪律执行统计 · T+1 对账同步</span>
       </div>
     `;
@@ -814,7 +814,7 @@
       ${quotaStripHtml}
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
@@ -1026,7 +1026,7 @@
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘 · 盈亏发车日历</span>
+        <span class="wm-brand">看到提醒我今天攒100 · 盈亏发车日历</span>
         <span>${state.calMetric === "pct" ? "日收益率% 口径" : "日盈亏额(元) 口径"} · 仅指数口径</span>
       </div>
     `;
@@ -1228,7 +1228,7 @@
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘 · 实盘投资收益</span>
+        <span class="wm-brand">看到提醒我今天攒100 · 实盘投资收益</span>
         <span>仅统计真实持仓与净值，严禁混入回测数据</span>
       </div>
     `;
@@ -1356,7 +1356,7 @@
     const poolCnt = Number(s.pool_count || data.pool_count || 9);
     const piggyDays = Number(s.piggybank_days || 0);
     const xirrVal = s.strategy_xirr_pct != null ? Number(s.strategy_xirr_pct) : null;
-    const footLeft = `两点半不看盘 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
+    const footLeft = `看到提醒我今天攒100 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
 
     box.innerHTML = `
       <div class="card-header">
@@ -1706,7 +1706,7 @@
         ${summaryHtml}
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
-          <span class="wm-brand">每日实盘账本</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 实盘持仓记录，不构成投资建议</span>
         </div>
       `;
@@ -1734,7 +1734,7 @@
         <span>开启实盘并在 T+1 确认份额后，这里将展示各方向持仓金额、占比与累计盈亏明细。</span>
       </div>
       <div class="card-watermark">
-        <span class="wm-brand">每日实盘账本</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>演练模式不写入模拟持仓</span>
       </div>
     `;
@@ -1782,7 +1782,7 @@
         </div>
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>最近 ${Math.min(12, orders.length)} 笔实盘记录</span>
         </div>
       `;
@@ -1802,7 +1802,7 @@
         <span>开启实盘后，每日 14:15 自动委托的申购/调仓单与 T+1 确认状态会同步记录在此。</span>
       </div>
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>严禁演练记录混入实盘账本</span>
       </div>
     `;
