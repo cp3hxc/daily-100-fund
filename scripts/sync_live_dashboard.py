@@ -127,6 +127,19 @@ def _run_git(args: List[str]) -> subprocess.CompletedProcess:
     )
 
 
+def _ensure_relative_fetch() -> List[str]:
+    """Auto-heal root-relative fetch('/data/dashboard.json') that breaks GitHub Pages subpath."""
+    fixed: List[str] = []
+    for rel in ("docs/app.js", "dashboard/app.js"):
+        p = REPO_ROOT / rel
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8")
+            if 'fetch("/data/dashboard.json' in txt:
+                p.write_text(txt.replace('fetch("/data/dashboard.json', 'fetch("./data/dashboard.json'), encoding="utf-8")
+                fixed.append(rel)
+    return fixed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sanitize & sync live dashboard JSON to GitHub Pages")
     parser.add_argument(
@@ -188,17 +201,21 @@ def main() -> int:
         except Exception:
             changed = True
 
-    if not changed:
+    fixed_assets = _ensure_relative_fetch()
+
+    if not changed and not fixed_assets:
         print(json.dumps({"ok": True, "changed": False, "pushed": False}, ensure_ascii=False))
         return 0
 
-    target_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if changed:
+        target_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     pushed = False
     if args.push:
-        rel_target = str(target_path.relative_to(REPO_ROOT))
+        to_stage = [str(target_path.relative_to(REPO_ROOT))] if changed else []
+        to_stage.extend(fixed_assets)
         trade_date = (clean.get("latest_decision") or {}).get("trade_date") or "latest"
-        _run_git(["add", rel_target])
+        _run_git(["add", *to_stage])
         diff = _run_git(["diff", "--cached", "--quiet"])
         if diff.returncode != 0:
             commit = _run_git(["commit", "-m", f"chore(live): update public dashboard ({trade_date})"])
