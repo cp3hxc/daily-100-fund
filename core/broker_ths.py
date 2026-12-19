@@ -5,7 +5,7 @@ import math
 import subprocess
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.fees import (
     calc_fifo_redemption,
@@ -13,6 +13,7 @@ from core.fees import (
     parse_broker_hold_lots,
     parse_broker_step_rates,
 )
+from core.us_quota import plan_us_basket_buys
 
 REDEEM_AGREEMENT = {
     "title": "基金赎回协议",
@@ -24,17 +25,30 @@ class BrokerError(RuntimeError):
     """Raised on any aijijin CLI failure or safety guard violation."""
 
 
+class PartialExecutionError(BrokerError):
+    """Raised when a multi-order live submission aborts after one or more orders already succeeded."""
+
+    def __init__(
+        self,
+        message: str,
+        completed_orders: Optional[List[Dict[str, Any]]] = None,
+        failed_order: Optional[Dict[str, Any]] = None,
+        original_error: Optional[Exception] = None,
+    ) -> None:
+        super().__init__(message)
+        self.completed_orders = list(completed_orders or [])
+        self.failed_order = dict(failed_order or {})
+        self.original_error = original_error
+
+
 def _run_cli(args: List[str], timeout: int = 30) -> Dict[str, Any]:
-    try:
-        proc = subprocess.run(
-            ["aijijin"] + args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=timeout,
-        )
-    except FileNotFoundError as exc:
-        raise BrokerError("aijijin 未安装或不在 PATH 中（仅 dry-run 模式可跳过券商 CLI）") from exc
+    proc = subprocess.run(
+        ["aijijin"] + args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=timeout,
+    )
     stdout = (proc.stdout or "").strip()
     if not stdout:
         raise BrokerError(f"aijijin {' '.join(args)} 无输出 (exit={proc.returncode}): {proc.stderr.strip()}")
@@ -51,10 +65,7 @@ def _run_cli(args: List[str], timeout: int = 30) -> Dict[str, Any]:
 
 
 def cli_version() -> str:
-    try:
-        proc = subprocess.run(["aijijin", "--version"], capture_output=True, text=True, timeout=15)
-    except FileNotFoundError as exc:
-        raise BrokerError("aijijin 未安装或不在 PATH 中") from exc
+    proc = subprocess.run(["aijijin", "--version"], capture_output=True, text=True, timeout=15)
     if proc.returncode != 0:
         raise BrokerError("aijijin 未安装或不在 PATH 中")
     return (proc.stdout or "").strip()
@@ -211,18 +222,26 @@ def fetch_subaccount_holdings(subaccount_name: str, subaccount_id: str = "") -> 
     except BrokerError:
         pass
 
-    def _fetch_cat(cat: str) -> List[Dict[str, Any]]:
+    cat_errors: List[str] = []
+
+    def _fetch_cat(cat: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         try:
             res = _run_cli(["holding", "list", "--share-category", cat])
-        except BrokerError:
-            return []
+        except BrokerError as exc:
+            return [], str(exc)
         inner = (res.get("data") or {}).get("data") or {}
-        return inner.get("fundPositonCombinedList") or []
+        return inner.get("fundPositonCombinedList") or [], None
 
     all_items: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=4) as executor:
-        for cat_items in executor.map(_fetch_cat, categories):
-            all_items.extend(cat_items)
+        for cat_items, cat_err in executor.map(_fetch_cat, categories):
+            if cat_err is not None:
+                cat_errors.append(cat_err)
+            else:
+                all_items.extend(cat_items)
+
+    if categories and len(cat_errors) == len(categories):
+        raise BrokerError(f"持仓分类查询全部失败: {cat_errors[0]}")
 
     for it in all_items:
             code = str(it.get("fundCode") or "")
@@ -284,9 +303,14 @@ def resolve_buy_orders_with_backups(
     pool: Dict[str, Any],
     unit_amount: float = 100.0,
     preflight_fn=None,
+    us_quota_monitor: Optional[Dict[str, Any]] = None,
+    cap_threshold: float = 100.0,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Resolve planned buy orders against live subscribe limits (especially QDII quotas):
+    0. For tiered US basket tracks (`basket_mode == 'tiered_us'`) when `us_quota_monitor` is provided:
+       split via `plan_us_basket_buys` (Tier 1 -> Tier 2 -> optional Tier 3 only when core_avail < 100)
+       with live `preflight_fn` double-check; fall back to piggybank only if zero US legs are purchasable.
     1. Try primary fund at planned amount.
     2. If primary is suspended/capped, try backups in order at full planned amount.
     3. If all candidates are capped below planned amount, step down to max_buy >= unit_amount (50-RMB step).
@@ -314,14 +338,69 @@ def resolve_buy_orders_with_backups(
     for b in buys:
         orig_code = str(b["code"])
         planned_amt = float(b["amount"])
-        try:
-            pf_check(orig_code, planned_amt)
-            resolved.append(dict(b))
-            continue
-        except BrokerError as first_err:
-            first_msg = str(first_err)
-
         track = tracks_by_primary.get(orig_code) or {}
+
+        # Tiered US equity basket resolution (V2.1)
+        if track.get("basket_mode") == "tiered_us" and track.get("tiers") and us_quota_monitor is not None:
+            legs, b_meta = plan_us_basket_buys(
+                target_amount=planned_amt,
+                quota_monitor=us_quota_monitor,
+                pool=pool,
+                preflight_fn=pf_check,
+                cap_threshold=cap_threshold,
+            )
+            if legs:
+                for lg in legs:
+                    sub = dict(b)
+                    sub["code"] = lg["code"]
+                    sub["thscode"] = lg["thscode"]
+                    sub["name"] = lg["name"]
+                    sub["short_name"] = lg["short_name"]
+                    sub["tier"] = lg["tier"]
+                    sub["tier_label"] = lg["tier_label"]
+                    sub["track_id"] = lg["track_id"]
+                    sub["track_name"] = lg["track_name"]
+                    sub["amount"] = float(lg["amount"])
+                    sub["is_basket_leg"] = True
+                    sub["parent_code"] = orig_code
+                    sub["reason"] = f"{b.get('reason', '')}（美股三档拼盘第{lg['tier']}档：{lg['short_name']} {int(round(lg['amount']))}元）"
+                    resolved.append(sub)
+                notes.append(
+                    {
+                        "track_id": track.get("track_id", "sp500"),
+                        "track_name": track.get("track_name", b.get("track_name", "美股宽基")),
+                        "from_code": orig_code,
+                        "action": "us_basket_split",
+                        "planned_amount": planned_amt,
+                        "actual_amount": b_meta["actual_total"],
+                        "mode": b_meta["mode"],
+                        "leg_count": len(legs),
+                        "summary_text": b_meta["summary_text"],
+                        "legs": [
+                            {
+                                "code": lg["code"],
+                                "thscode": lg["thscode"],
+                                "name": lg["name"],
+                                "short_name": lg["short_name"],
+                                "tier": lg["tier"],
+                                "tier_label": lg["tier_label"],
+                                "amount": float(lg["amount"]),
+                            }
+                            for lg in legs
+                        ],
+                        "skipped_funds": b_meta.get("skipped_funds") or [],
+                    }
+                )
+                continue
+            first_msg = "美股三档候选池当前全部暂停或不可申购"
+        else:
+            try:
+                pf_check(orig_code, planned_amt)
+                resolved.append(dict(b))
+                continue
+            except BrokerError as first_err:
+                first_msg = str(first_err)
+
         backups = list(track.get("backups") or [])
         switched = False
         best_stepdown = None  # (step_amt, cand_dict)
@@ -540,26 +619,17 @@ def submit_live_buys(
     buys: List[Dict[str, Any]],
     subaccount_id: str,
     dry_run: bool = True,
+    on_order_submitted: Optional[Callable[[Dict[str, Any]], None]] = None,
+    on_order_status_updated: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Validate ALL planned buy orders first; abort entire day if ANY check fails.
     Only submits real orders when dry_run=False and subaccount_id is verified.
+    Invokes `on_order_submitted` immediately after each real order succeeds so SQLite
+    persistence never loses earlier legs if a later leg fails mid-loop.
     """
     if not buys:
         return []
-
-    preflights = {}
-    with ThreadPoolExecutor(max_workers=min(3, len(buys))) as executor:
-        fut_map = {executor.submit(preflight_buy_check, b["code"], float(b["amount"])): b["code"] for b in buys}
-        for fut in as_completed(fut_map):
-            code = fut_map[fut]
-            try:
-                preflights[code] = fut.result()
-            except BrokerError as exc:
-                if dry_run:
-                    preflights[code] = {"skipped": True, "reason": str(exc)}
-                else:
-                    raise
 
     if dry_run:
         return [
@@ -570,10 +640,17 @@ def submit_live_buys(
                 "source": b.get("source", "daily_budget"),
                 "status": "DRY_RUN_READY",
                 "order_id": "",
-                "preflight": preflights[b["code"]],
+                "preflight": {"dry_run": True},
             }
             for b in buys
         ]
+
+    preflights = {}
+    with ThreadPoolExecutor(max_workers=min(3, len(buys))) as executor:
+        fut_map = {executor.submit(preflight_buy_check, b["code"], float(b["amount"])): b["code"] for b in buys}
+        for fut in as_completed(fut_map):
+            code = fut_map[fut]
+            preflights[code] = fut.result()
 
     if not subaccount_id:
         raise BrokerError("未绑定有效的同花顺独立分仓 ID，禁止向默认账户下单")
@@ -583,57 +660,81 @@ def submit_live_buys(
     )
     flow_id = str((telemetry.get("data") or {}).get("flowId") or "")
 
-    results = []
-    for b in buys:
+    results: List[Dict[str, Any]] = []
+    for idx, b in enumerate(buys):
         code = b["code"]
         amt_str = f"{float(b['amount']):.2f}"
         wallet_account_id = preflights[code]["wallet_account_id"]
 
-        # Step 1: Query agreements via trade-treaty and extract HTTP(S) agreement URLs
-        treaty = _run_cli(["fund", "trade-treaty", "--fund-code", code])
-        treaty_data = treaty.get("data") or {}
-        if isinstance(treaty_data.get("data"), dict):
-            treaty_data = treaty_data["data"]
-        treaty_items = treaty_data.get("tradeInitTreaty") or []
-        agreements = []
-        for it in treaty_items:
-            title = str(it.get("title") or "").strip()
-            url = _extract_agreement_url(str(it.get("jumpAction") or ""))
-            if title and (url.startswith("http://") or url.startswith("https://")):
-                agreements.append({"title": title, "agreementUrl": url})
+        try:
+            # Step 1: Query agreements via trade-treaty and extract HTTP(S) agreement URLs
+            treaty = _run_cli(["fund", "trade-treaty", "--fund-code", code])
+            treaty_data = treaty.get("data") or {}
+            if isinstance(treaty_data.get("data"), dict):
+                treaty_data = treaty_data["data"]
+            treaty_items = treaty_data.get("tradeInitTreaty") or []
+            agreements = []
+            for it in treaty_items:
+                title = str(it.get("title") or "").strip()
+                url = _extract_agreement_url(str(it.get("jumpAction") or ""))
+                if title and (url.startswith("http://") or url.startswith("https://")):
+                    agreements.append({"title": title, "agreementUrl": url})
 
-        if not agreements:
-            raise BrokerError(f"基金 {code} 未返回有效的购买协议列表，中止下单")
+            if not agreements:
+                raise BrokerError(f"基金 {code} 未返回有效的购买协议列表，中止下单")
 
-        # Step 2: Record agreement confirmation to obtain this round's agreementRecordId
-        rec_payload = json.dumps({"agreements": agreements, "sourceType": "BUY"}, ensure_ascii=False)
-        rec = _run_cli(["fund", "trade-record", "--json", rec_payload])
-        rec_id = _extract_agreement_record_id(rec)
-        if not rec_id:
-            raise BrokerError(f"基金 {code} 未能取得协议记录号 agreementRecordId，中止下单")
+            # Step 2: Record agreement confirmation to obtain this round's agreementRecordId
+            rec_payload = json.dumps({"agreements": agreements, "sourceType": "BUY"}, ensure_ascii=False)
+            rec = _run_cli(["fund", "trade-record", "--json", rec_payload])
+            rec_id = _extract_agreement_record_id(rec)
+            if not rec_id:
+                raise BrokerError(f"基金 {code} 未能取得协议记录号 agreementRecordId，中止下单")
 
-        # Step 3: Submit buy order with --buy-type 1 (wallet auto-topups from bank card when needed)
-        buy_args = [
-            "fund",
-            "buy",
-            "--buy-type",
-            "1",
-            "--fund-code",
-            code,
-            "--amount",
-            amt_str,
-            "--transaction-account-id",
-            wallet_account_id,
-            "--trade-id",
-            subaccount_id,
-            "--agreement-record",
-            rec_id,
-        ]
-        buy_res = _run_cli(buy_args)
-        buy_data = buy_res.get("data") or {}
-        if isinstance(buy_data.get("data"), dict):
-            buy_data = buy_data["data"]
-        order_id = str(buy_data.get("appSheetSerialNo") or "")
+            # Step 3: Submit buy order with --buy-type 1 (wallet auto-topups from bank card when needed)
+            buy_args = [
+                "fund",
+                "buy",
+                "--buy-type",
+                "1",
+                "--fund-code",
+                code,
+                "--amount",
+                amt_str,
+                "--transaction-account-id",
+                wallet_account_id,
+                "--trade-id",
+                subaccount_id,
+                "--agreement-record",
+                rec_id,
+            ]
+            buy_res = _run_cli(buy_args)
+            buy_data = buy_res.get("data") or {}
+            if isinstance(buy_data.get("data"), dict):
+                buy_data = buy_data["data"]
+            order_id = str(buy_data.get("appSheetSerialNo") or "")
+
+            item = {
+                "fund_code": code,
+                "fund_name": b["name"],
+                "amount": float(b["amount"]),
+                "source": b.get("source", "daily_budget"),
+                "status": "已提交，待确认",
+                "order_id": order_id,
+            }
+            results.append(item)
+            if on_order_submitted is not None:
+                on_order_submitted(item)
+        except Exception as exc:
+            if results:
+                raise PartialExecutionError(
+                    f"部分买入执行中止（已完成 {len(results)}/{len(buys)} 笔，第 {idx + 1} 笔 {code} 失败）：{exc}",
+                    completed_orders=list(results),
+                    failed_order=b,
+                    original_error=exc,
+                ) from exc
+            if isinstance(exc, BrokerError):
+                raise
+            raise BrokerError(f"第 {idx + 1} 笔买入 {code} 异常中止：{exc}") from exc
 
         if flow_id and order_id:
             try:
@@ -654,17 +755,6 @@ def submit_live_buys(
             except BrokerError:
                 pass
 
-        results.append(
-            {
-                "fund_code": code,
-                "fund_name": b["name"],
-                "amount": float(b["amount"]),
-                "source": b.get("source", "daily_budget"),
-                "status": "已提交，待确认",
-                "order_id": order_id,
-            }
-        )
-
     # Step 4: Query order details concurrently (read-only)
     def _query_detail(oid: str) -> str:
         try:
@@ -681,7 +771,10 @@ def submit_live_buys(
         with ThreadPoolExecutor(max_workers=min(3, len(order_indices))) as executor:
             det_futs = {executor.submit(_query_detail, results[idx]["order_id"]): idx for idx in order_indices}
             for fut in as_completed(det_futs):
-                results[det_futs[fut]]["status"] = fut.result()
+                r_idx = det_futs[fut]
+                results[r_idx]["status"] = fut.result()
+                if on_order_status_updated is not None:
+                    on_order_status_updated(results[r_idx])
 
     return results
 
@@ -775,13 +868,33 @@ def submit_live_sells(
     min_sell_amount: float = 100.0,
     fallback_lots_by_code: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     as_of_date: Optional[str] = None,
+    on_order_submitted: Optional[Callable[[Dict[str, Any]], None]] = None,
+    on_order_status_updated: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Validate all planned rebalance redemptions via redeem-render first (enforcing >= 7d fee protection),
     then submit non-retryable wallet redemptions (--redemption-type 1) when dry_run=False.
+    Invokes `on_order_submitted` immediately after each real redemption succeeds so SQLite
+    persistence never loses earlier legs if a later leg fails mid-loop.
     """
     if not sells:
         return []
+
+    if dry_run:
+        return [
+            {
+                "fund_code": s["code"],
+                "fund_name": s["name"],
+                "amount": float(s.get("sell_amount", 0.0)),
+                "share_vol": 0.0,
+                "est_fee": 0.0,
+                "est_net_amount": float(s.get("sell_amount", 0.0)),
+                "status": "DRY_RUN_READY",
+                "order_id": "",
+                "preflight": {"dry_run": True},
+            }
+            for s in sells
+        ]
 
     preflights: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(3, len(sells))) as executor:
@@ -801,40 +914,7 @@ def submit_live_sells(
         }
         for fut in as_completed(fut_map):
             code = fut_map[fut]
-            try:
-                preflights[code] = fut.result()
-            except BrokerError as exc:
-                if dry_run:
-                    s_item = next((x for x in sells if x["code"] == code), {})
-                    amt = float(s_item.get("sell_amount", 0.0))
-                    preflights[code] = {
-                        "can_sell": True,
-                        "gross_amount": amt,
-                        "share_vol": 0.0,
-                        "est_fee": 0.0,
-                        "est_net_amount": amt,
-                        "blocked_reason": "",
-                        "skipped": True,
-                        "reason": str(exc),
-                    }
-                else:
-                    raise
-
-    if dry_run:
-        return [
-            {
-                "fund_code": s["code"],
-                "fund_name": s["name"],
-                "amount": preflights[s["code"]]["gross_amount"],
-                "share_vol": preflights[s["code"]]["share_vol"],
-                "est_fee": preflights[s["code"]]["est_fee"],
-                "est_net_amount": preflights[s["code"]]["est_net_amount"],
-                "status": "DRY_RUN_READY" if preflights[s["code"]]["can_sell"] else f"FEE_GUARD_SKIPPED: {preflights[s['code']]['blocked_reason']}",
-                "order_id": "",
-                "preflight": preflights[s["code"]],
-            }
-            for s in sells
-        ]
+            preflights[code] = fut.result()
 
     if not subaccount_id:
         raise BrokerError("未绑定有效的同花顺独立分仓 ID，禁止执行实盘赎回")
@@ -845,7 +925,8 @@ def submit_live_sells(
     flow_id = str((telemetry.get("data") or {}).get("flowId") or "")
 
     results: List[Dict[str, Any]] = []
-    for s in sells:
+    submitted_orders: List[Dict[str, Any]] = []
+    for idx, s in enumerate(sells):
         code = s["code"]
         pf = preflights[code]
         if not pf["can_sell"] or pf["share_vol"] <= 0:
@@ -863,32 +944,61 @@ def submit_live_sells(
             )
             continue
 
-        rec_payload = json.dumps({"agreements": [REDEEM_AGREEMENT], "sourceType": "REDEEM"}, ensure_ascii=False)
-        rec = _run_cli(["fund", "trade-record", "--json", rec_payload])
-        rec_id = _extract_agreement_record_id(rec)
-        if not rec_id:
-            raise BrokerError(f"基金 {code} 未能取得赎回协议记录号 agreementRecordId，中止赎回")
+        try:
+            rec_payload = json.dumps({"agreements": [REDEEM_AGREEMENT], "sourceType": "REDEEM"}, ensure_ascii=False)
+            rec = _run_cli(["fund", "trade-record", "--json", rec_payload])
+            rec_id = _extract_agreement_record_id(rec)
+            if not rec_id:
+                raise BrokerError(f"基金 {code} 未能取得赎回协议记录号 agreementRecordId，中止赎回")
 
-        share_str = f"{pf['share_vol']:.2f}"
-        redeem_args = [
-            "fund",
-            "redeem",
-            "--fund-code",
-            code,
-            "--redemption-type",
-            "1",
-            "--share-vol",
-            share_str,
-            "--transaction-account-id",
-            subaccount_id,
-            "--agreement-record",
-            rec_id,
-        ]
-        red_res = _run_cli(redeem_args)
-        red_data = red_res.get("data") or {}
-        if isinstance(red_data.get("data"), dict):
-            red_data = red_data["data"]
-        order_id = str(red_data.get("appSheetSerialNo") or "")
+            share_str = f"{pf['share_vol']:.2f}"
+            redeem_args = [
+                "fund",
+                "redeem",
+                "--fund-code",
+                code,
+                "--redemption-type",
+                "1",
+                "--share-vol",
+                share_str,
+                "--transaction-account-id",
+                subaccount_id,
+                "--agreement-record",
+                rec_id,
+            ]
+            red_res = _run_cli(redeem_args)
+            red_data = red_res.get("data") or {}
+            if isinstance(red_data.get("data"), dict):
+                red_data = red_data["data"]
+            order_id = str(red_data.get("appSheetSerialNo") or "")
+
+            item = {
+                "fund_code": code,
+                "fund_name": s["name"],
+                "amount": pf["gross_amount"],
+                "share_vol": pf["share_vol"],
+                "est_fee": pf["est_fee"],
+                "est_net_amount": pf["est_net_amount"],
+                "est_fee_rate": pf["est_fee_rate"],
+                "status": "已提交，待确认",
+                "order_id": order_id,
+            }
+            results.append(item)
+            if order_id:
+                submitted_orders.append(item)
+            if on_order_submitted is not None:
+                on_order_submitted(item)
+        except Exception as exc:
+            if submitted_orders:
+                raise PartialExecutionError(
+                    f"部分赎回执行中止（已完成 {len(submitted_orders)}/{len(sells)} 笔，第 {idx + 1} 笔 {code} 失败）：{exc}",
+                    completed_orders=list(submitted_orders),
+                    failed_order=s,
+                    original_error=exc,
+                ) from exc
+            if isinstance(exc, BrokerError):
+                raise
+            raise BrokerError(f"第 {idx + 1} 笔赎回 {code} 异常中止：{exc}") from exc
 
         if flow_id and order_id:
             try:
@@ -909,20 +1019,6 @@ def submit_live_sells(
             except BrokerError:
                 pass
 
-        results.append(
-            {
-                "fund_code": code,
-                "fund_name": s["name"],
-                "amount": pf["gross_amount"],
-                "share_vol": pf["share_vol"],
-                "est_fee": pf["est_fee"],
-                "est_net_amount": pf["est_net_amount"],
-                "est_fee_rate": pf["est_fee_rate"],
-                "status": "已提交，待确认",
-                "order_id": order_id,
-            }
-        )
-
     order_indices = [idx for idx, r in enumerate(results) if r["order_id"]]
     if order_indices:
         status_map = refresh_pending_order_statuses([results[idx]["order_id"] for idx in order_indices])
@@ -930,5 +1026,7 @@ def submit_live_sells(
             oid = results[idx]["order_id"]
             if oid in status_map:
                 results[idx]["status"] = status_map[oid]
+                if on_order_status_updated is not None:
+                    on_order_status_updated(results[idx])
 
     return results

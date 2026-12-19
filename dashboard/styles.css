@@ -911,7 +911,7 @@ body.shot-mode .card.is-focused {
 
 .radar-row {
   display: grid;
-  grid-template-columns: 152px minmax(105px, 1fr) 104px;
+  grid-template-columns: 194px minmax(105px, 1fr) 104px;
   align-items: center;
   gap: 10px;
   padding: 7px 12px;
@@ -1120,7 +1120,7 @@ body.compact-card .radar-group {
 }
 
 body.compact-card .radar-row {
-  grid-template-columns: 128px minmax(68px, 1fr) 92px;
+  grid-template-columns: 168px minmax(64px, 1fr) 92px;
   gap: 8px;
   padding: 6px 8px;
 }
@@ -2421,6 +2421,15 @@ button.cal-day-cell:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.period-strip.period-strip-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+body.compact-card .period-strip.period-strip-4,
+body.narrow-returns .period-strip.period-strip-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .period-strip.period-strip-5 {

@@ -64,9 +64,9 @@ def compute_fund_metrics(
                 pe5y_jump_alert_triggered = True
             if abs(pe5y_delta) > pe5y_max_jump:
                 pe5y_anomaly = True
-                if raw_pe5y < prev_pe5y - pe5y_max_jump:
-                    # Suppress suspicious sudden cliff-drop glitch so strategy falls back to 60-day MA bias
-                    pe5y = None
+                # Bidirectional jump circuit-breaker: suppress both sudden cliff-drop and spike glitches
+                # so downstream buy and take-profit branches skip PE5Y signals instead of acting on dirty data.
+                pe5y = None
 
     return {
         "last_nav": round(last_nav, 4),
@@ -151,28 +151,54 @@ def evaluate_day(
     cfg: Dict[str, Any],
     eligible_sell_value: Optional[Dict[str, float]] = None,
     expected_sell_fee_rates: Optional[Dict[str, float]] = None,
+    us_quota_monitor: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Pure V2.0 strategy evaluation for one trading day.
 
+    Day-unit conventions:
+    - `last_rebal_gap_days`, `rebalance_cooldown_days` (alias `rebalance_cooldown_trading_days`), and
+      `piggybank_reload_cooldown_days` are counted in **trading days** (交易日).
+    - `rebalance_min_hold_days` (alias `rebalance_min_hold_calendar_days`) and FIFO lot age in `core/fees.py`
+      are counted in **calendar/natural days** (自然日, e.g. >= 7 natural days to avoid 1.5% penalty fee).
+
     Rules (plain language):
-    1. Take-profit & gold overbought trim (FIFO >= 7-day penalty-free guard):
+    1. Take-profit & gold overbought trim (FIFO >= 7 calendar-day penalty-free guard):
        - Equity: PE5Y >= 75% (with bias60 > 0), or non-PE bias60 >= threshold, or weight >= 25% (with bias60 > 2%) -> sell 20%.
        - Gold (if enabled): bias60 >= +8%, or weight >= 25% (with bias60 > +3%) -> sell 20%.
     2. Cheap equities (A-share PE5Y < 50% / non-PE bias60 < buy_bias, bias60 <= +5%, intraday <= +2%, weight < 25%):
-       - Assign discrete multiplier 1.0x / 1.5x / 2.0x (100 / 150 / 200 RMB).
+       - Assign discrete multiplier 1.0x / 1.5x / 2.0x (100 / 150 / 200 RMB), clipped by remaining 25% single-track room.
        - Buy cheapest 1st; if 2nd cheapest also has score < 35%, buy 2nd; total new cash capped at max_daily_budget (300 RMB).
     3. Defensive gold/bond (bias60 <= threshold):
        - If defensive weight < 30%, or (0 buys today and defensive < 40%), buy calmer 1 (100 RMB).
     4. Short-bond piggybank (if enabled):
        - When 0 buys today and piggybank weight < 30%, save 100 RMB in short_bond so daily saving never stalls.
-       - When equities enter deep discount (score < 35%) and piggybank >= 200 RMB (cooldown >= 5d),
-         redeem 25% of >=7d short_bond (0 fee, 100-RMB multiples) to reload into cheap equities.
-    5. Settled rebalance/reload cash (>= 100 RMB) rotates in 100-RMB units into today's cheapest target(s) or piggybank.
+       - When equities enter deep discount (score < 35%) and piggybank >= 200 RMB (cooldown >= 5 trading days),
+         redeem 25% of >=7 calendar-day short_bond (0 fee, 100-RMB multiples) to reload into cheap equities.
+    5. Settled rebalance/reload cash (>= 100 RMB) rotates in 100-RMB units into today's cheapest eligible target(s)
+       without breaching single-track weight caps, falling back to piggybank/bond if all equity tracks are capped.
     """
     unit = float(cfg["unit_amount"])
     max_funds = int(cfg["max_daily_funds"])
     max_daily_budget = float(cfg.get("max_daily_budget", unit * max_funds))
+    min_tot_for_cap = float(cfg.get("weight_cap_min_total_val", 3000.0))
+    equity_wt_cap = float(cfg.get("single_equity_weight_cap", 0.25))
+    startup_eq_max = float(cfg.get("startup_single_equity_max_yuan") or 0.0)
+
+    def _equity_track_remaining_room(cur_val: float, cur_total: float) -> Tuple[Optional[float], str]:
+        """Return (max additional RMB buyable, cap_mode) for one equity track.
+
+        - Startup phase (`cur_total < weight_cap_min_total_val`): enforce absolute cap `startup_single_equity_max_yuan` (e.g. 800 RMB) if configured (> 0).
+        - Mature phase (`cur_total >= weight_cap_min_total_val`): seamlessly switch to `single_equity_weight_cap` (e.g. 25%).
+        """
+        if cur_total < min_tot_for_cap:
+            if startup_eq_max > 0:
+                return round(max(0.0, startup_eq_max - cur_val), 2), "startup"
+            return None, ""
+        if not (0.0 < equity_wt_cap < 1.0):
+            return None, ""
+        return round(max(0.0, (equity_wt_cap * cur_total - cur_val) / (1.0 - equity_wt_cap)), 2), "weight"
+
     total_val = sum(holdings_value.get(f["thscode"], 0.0) for f in funds)
     weights = {
         f["thscode"]: (holdings_value.get(f["thscode"], 0.0) / total_val if total_val > 0 else 0.0)
@@ -182,9 +208,14 @@ def evaluate_day(
         weights.get(f["thscode"], 0.0) for f in funds if f["asset_class"] in ("gold", "bond", "short_bond")
     )
 
-    # 1. Check Rebalance Sells (equity + optional gold, FIFO >= 7-day penalty-free guard)
+    # 1. Check Rebalance Sells (equity + optional gold, FIFO >= 7 calendar-day penalty-free guard)
     reb_bias_th = float(cfg.get("equity_bias60_rebalance_threshold", 10.0))
-    min_hold_days = int(cfg.get("rebalance_min_hold_days", 7))
+    min_hold_calendar_days = int(
+        cfg.get("rebalance_min_hold_calendar_days", cfg.get("rebalance_min_hold_days", 7))
+    )
+    cooldown_trading_days = int(
+        cfg.get("rebalance_cooldown_trading_days", cfg.get("rebalance_cooldown_days", 15))
+    )
     min_sell_amt = float(cfg.get("rebalance_min_sell_amount", 100.0))
     gold_rebal = bool(cfg.get("enable_gold_rebalance", False))
     gold_rebal_bias = float(cfg.get("gold_rebalance_bias_pct", 8.0))
@@ -201,8 +232,8 @@ def evaluate_day(
         val = holdings_value.get(code, 0.0)
         if not m or val < float(cfg["rebalance_min_holding_val"]):
             continue
-        gap = last_rebal_gap_days.get(code, 999)
-        if gap < int(cfg["rebalance_cooldown_days"]):
+        gap_trading_days = last_rebal_gap_days.get(code, 999)
+        if gap_trading_days < cooldown_trading_days:
             continue
 
         over_pe = False
@@ -216,11 +247,12 @@ def evaluate_day(
             use_pe = bool(f.get("has_pe5y", True))
             over_pe = (
                 use_pe
+                and not m.get("pe5y_anomaly", False)
                 and m["pe5y"] is not None
                 and m["pe5y"] >= float(cfg["rebalance_pe_threshold"])
                 and m["bias60_pct"] > 0
             )
-            over_bias = (not use_pe) and m["bias60_pct"] >= f_reb_bias
+            over_bias = ((not use_pe) or (m["pe5y"] is None and not m.get("pe5y_anomaly", False))) and m["bias60_pct"] >= f_reb_bias
             over_wt = (
                 total_val >= float(cfg["weight_cap_min_total_val"])
                 and weights[code] >= float(cfg["rebalance_weight_threshold"])
@@ -255,7 +287,7 @@ def evaluate_day(
                         "asset_class": cls,
                         "target_amount": raw_sell_amt,
                         "eligible_value": avail_elig,
-                        "reason": f"触发减仓但满{min_hold_days}天免惩罚费可用仅{avail_elig:.2f}元（不足{min_sell_amt:.0f}元起卖），暂缓减仓规避1.5%惩罚费",
+                        "reason": f"触发减仓但满{min_hold_calendar_days}天免惩罚费可用仅{avail_elig:.2f}元（不足{min_sell_amt:.0f}元起卖），暂缓减仓规避1.5%惩罚费",
                     }
                 )
                 continue
@@ -296,7 +328,7 @@ def evaluate_day(
             sell_kind = "take_profit"
 
         if eligible_sell_value is not None and code in eligible_sell_value:
-            fee_note = f"仅卖满{min_hold_days}天份额规避1.5%惩罚费"
+            fee_note = f"仅卖满{min_hold_calendar_days}天份额规避1.5%惩罚费"
             if fee_rate > 0:
                 fee_note += f"（预估赎回费率{fee_rate*100:.2f}%，约{est_fee:.2f}元）"
             else:
@@ -308,6 +340,7 @@ def evaluate_day(
                 "thscode": code,
                 "code": f["code"],
                 "name": f["name"],
+                "track_id": f.get("track_id", ""),
                 "track_name": f["track_name"],
                 "asset_class": cls,
                 "sell_kind": sell_kind,
@@ -337,16 +370,21 @@ def evaluate_day(
         m = metrics_by_code.get(code)
         if not m:
             continue
-        if total_val >= float(cfg["weight_cap_min_total_val"]) and weights[code] >= float(cfg["single_equity_weight_cap"]):
+        is_us_cand = f.get("basket_mode") == "tiered_us" or f.get("track_id") == "sp500"
+        cand_min_room = 10.0 if (is_us_cand and us_quota_monitor is not None) else unit
+        cand_room, _ = _equity_track_remaining_room(float(holdings_value.get(code, 0.0)), total_val)
+        if cand_room is not None and cand_room < cand_min_room:
             continue
         use_pe = bool(f.get("has_pe5y", True))
         f_buy_b = float(f.get("buy_bias_override", buy_bias_th))
         f_strong_b = float(f.get("strong_bias_override", strong_bias_th))
         val_ok = False
         base_score = 0.0
-        if use_pe:
-            if m["pe5y"] is None:
-                continue
+        effective_use_pe = use_pe and (m["pe5y"] is not None)
+        if use_pe and m.get("pe5y_anomaly", False):
+            # Skip PE5Y-based equity when suppressed by the bidirectional jump circuit-breaker
+            continue
+        if effective_use_pe:
             if m["pe5y"] < float(cfg["equity_pe_buy_threshold"]) and m["bias60_pct"] <= max_eq_bias:
                 val_ok = True
                 base_score = float(m["pe5y"])
@@ -380,7 +418,7 @@ def evaluate_day(
 
         dip_bonus = 5.0 if (intraday is not None and float(intraday) <= dip_bonus_th) else 0.0
         rank_score = round(base_score - dip_bonus, 4)
-        eq_cands.append((rank_score, base_score, m["bias60_pct"], f, m, use_pe, f_buy_b, f_strong_b))
+        eq_cands.append((rank_score, base_score, m["bias60_pct"], f, m, effective_use_pe, f_buy_b, f_strong_b))
     eq_cands.sort(key=lambda x: (x[0], x[2]))
 
     # 3. Rank Defensive Candidates (Gold / Bond) and Short-Bond Piggybank
@@ -417,6 +455,7 @@ def evaluate_day(
         is_piggybank: bool = False,
     ) -> Optional[Dict[str, Any]]:
         nonlocal spent
+        # max_daily_funds counts by track (each entry in buys represents one track, even if US basket splits into multiple legs)
         if len(buys) >= max_funds:
             return None
         raw_amt = round(unit * mult, 2)
@@ -425,17 +464,73 @@ def evaluate_day(
             return None
         amt = raw_amt
         eff_mult = mult
-        capped_note = ""
+        notes_parts: List[str] = []
+
+        is_us_basket = (
+            fund_obj.get("basket_mode") == "tiered_us" or fund_obj.get("track_id") == "sp500"
+        )
+        if is_us_basket and us_quota_monitor is not None:
+            cap_th = float(cfg.get("us_basket_core_cap_threshold", 100.0))
+            core_avail = float(us_quota_monitor.get("core_avail") or 0.0)
+            if core_avail < cap_th:
+                if amt > 100.0:
+                    amt = 100.0
+                    eff_mult = round(amt / unit, 2)
+                    notes_parts.append("（美股核心额度不足100元，强制封顶100元）")
+            else:
+                if amt > core_avail:
+                    amt = round(core_avail, 2)
+                    eff_mult = round(amt / unit, 2)
+                    notes_parts.append(f"（美股核心可用{int(round(core_avail))}元，买满核心即止，不动用等权）")
+
+        # Respect single-track cap remaining room for ALL equity tracks:
+        # - Startup (< 3000 RMB): absolute cap `startup_single_equity_max_yuan` (normal equities clipped to 100-RMB multiples)
+        # - Mature (>= 3000 RMB): 25% weight cap (normal equities clipped to 50-RMB steps)
+        if fund_obj["asset_class"] == "equity":
+            cur_v = float(holdings_value.get(fund_obj["thscode"], 0.0))
+            max_room, cap_mode = _equity_track_remaining_room(cur_v, total_val)
+            if max_room is not None:
+                cap_label = (
+                    f"起步期单只{int(round(startup_eq_max))}元上限"
+                    if cap_mode == "startup"
+                    else f"{int(round(equity_wt_cap * 100))}%单赛道仓位上限"
+                )
+                if is_us_basket and us_quota_monitor is not None:
+                    if max_room < 10.0:
+                        return None
+                    if amt > max_room:
+                        amt = float(math.floor(max_room))
+                        if amt < 10.0:
+                            return None
+                        eff_mult = round(amt / unit, 2)
+                        notes_parts.append(f"（受{cap_label}约束，调整为{int(amt)}元）")
+                else:
+                    if max_room < unit:
+                        return None
+                    if amt > max_room:
+                        step_size = unit if cap_mode == "startup" else 50.0
+                        amt = math.floor(max_room / step_size) * step_size
+                        if amt < unit:
+                            return None
+                        eff_mult = round(amt / unit, 2)
+                        notes_parts.append(f"（受{cap_label}约束，调整为{int(amt)}元）")
+
         if amt > rem:
-            amt = math.floor(rem / 50.0) * 50.0
-            if amt < unit:
+            if is_us_basket and us_quota_monitor is not None:
+                amt = round(rem, 2)
+            else:
+                amt = math.floor(rem / 50.0) * 50.0
+            if amt < (10.0 if (is_us_basket and us_quota_monitor is not None) else unit):
                 return None
             eff_mult = round(amt / unit, 2)
-            capped_note = f"（受单日{int(max_daily_budget)}元封顶约束，截断为{int(amt)}元）"
+            notes_parts.append(f"（受单日{int(max_daily_budget)}元封顶约束，截断为{int(amt)}元）")
+
+        capped_note = "".join(notes_parts)
         item = {
             "thscode": fund_obj["thscode"],
             "code": fund_obj["code"],
             "name": fund_obj["name"],
+            "track_id": fund_obj.get("track_id", ""),
             "track_name": fund_obj["track_name"],
             "asset_class": fund_obj["asset_class"],
             "amount": amt,
@@ -552,37 +647,77 @@ def evaluate_day(
                     }
                 )
 
-    # 5. Allocate settled rebalance/reload cash (in 100-RMB units) if any
+    # 5. Allocate settled rebalance/reload cash (in 100-RMB units) respecting single-track weight caps
     rebalance_buys = []
     rebal_units = int(pending_rebal_cash // unit)
     if rebal_units > 0:
         targets = [f for f in ([x[3] for x in eq_cands] + [x[1] for x in def_cands])]
+        fallback_targets: List[Dict[str, Any]] = []
+        if piggy_cands and bool(cfg.get("enable_piggybank_save", False)):
+            fallback_targets.append(piggy_cands[0][1])
+        elif def_max is None or def_weight < float(def_max):
+            fallback_targets.extend([f for f in funds if f["asset_class"] == "bond"] or funds[:1])
         if not targets:
-            if piggy_cands and bool(cfg.get("enable_piggybank_save", False)):
-                targets = [piggy_cands[0][1]]
-            elif def_max is not None and def_weight >= float(def_max):
-                targets = []
-            else:
-                targets = [f for f in funds if f["asset_class"] == "bond"] or funds[:1]
+            targets = list(fallback_targets)
+
         if targets:
+            sim_holdings = dict(holdings_value)
+            sim_total = float(total_val)
+            for b_item in buys:
+                bc = b_item["thscode"]
+                b_amt = float(b_item["amount"])
+                sim_holdings[bc] = round(sim_holdings.get(bc, 0.0) + b_amt, 2)
+                sim_total = round(sim_total + b_amt, 2)
+
+            def _can_accept_rebal_unit(tf: Dict[str, Any]) -> bool:
+                c_tf = tf["thscode"]
+                ac_tf = tf["asset_class"]
+                if ac_tf == "equity":
+                    room, _ = _equity_track_remaining_room(float(sim_holdings.get(c_tf, 0.0)), sim_total)
+                    if room is not None and room < unit - 1e-6:
+                        return False
+                elif ac_tf == "gold" and gold_rebal and sim_total >= min_tot_for_cap:
+                    if (float(sim_holdings.get(c_tf, 0.0)) + unit) / (sim_total + unit) > gold_weight_cap + 1e-9:
+                        return False
+                return True
+
             alloc_map: Dict[str, Dict[str, Any]] = {}
-            for k in range(rebal_units):
-                tf = targets[k % len(targets)]
-                c = tf["thscode"]
+            rr_ptr = 0
+            for _ in range(rebal_units):
+                chosen_tf = None
+                for offset in range(len(targets)):
+                    cand_idx = (rr_ptr + offset) % len(targets)
+                    cand_tf = targets[cand_idx]
+                    if _can_accept_rebal_unit(cand_tf):
+                        chosen_tf = cand_tf
+                        rr_ptr = (cand_idx + 1) % len(targets)
+                        break
+                if chosen_tf is None:
+                    for fb_tf in fallback_targets:
+                        if _can_accept_rebal_unit(fb_tf):
+                            chosen_tf = fb_tf
+                            break
+                if chosen_tf is None:
+                    break
+
+                c = chosen_tf["thscode"]
                 if c not in alloc_map:
                     alloc_map[c] = {
                         "thscode": c,
-                        "code": tf["code"],
-                        "name": tf["name"],
-                        "track_name": tf["track_name"],
-                        "asset_class": tf["asset_class"],
+                        "code": chosen_tf["code"],
+                        "name": chosen_tf["name"],
+                        "track_id": chosen_tf.get("track_id", ""),
+                        "track_name": chosen_tf["track_name"],
+                        "asset_class": chosen_tf["asset_class"],
                         "amount": 0.0,
                         "multiplier": 1.0,
-                        "is_piggybank": tf["asset_class"] == "short_bond",
+                        "is_piggybank": chosen_tf["asset_class"] == "short_bond",
                         "source": "rebalance_rotation",
                         "reason": "使用此前止盈/存钱罐抽调回笼的到账资金，按100元整数倍轮动换入当前更便宜标的",
                     }
                 alloc_map[c]["amount"] += unit
+                sim_holdings[c] = round(sim_holdings.get(c, 0.0) + unit, 2)
+                sim_total = round(sim_total + unit, 2)
             rebalance_buys = list(alloc_map.values())
 
     # 6. Full N-asset status table & valuation jump alerts for explainability
@@ -626,7 +761,7 @@ def evaluate_day(
             severity = "CRITICAL" if (pe_anomaly or (pe_delta is not None and abs(float(pe_delta)) > 30.0)) else "WARNING"
             delta_str = f"{float(pe_delta):+.1f}pct" if pe_delta is not None else "大幅突变"
             prev_str = f"{m.get('pe5y_prev')}%" if m.get("pe5y_prev") is not None else "N/A"
-            cur_str = f"{pe}%" if pe is not None else "已熔断回退均线"
+            cur_str = f"{pe}%" if pe is not None else "已熔断跳过PE信号"
             valuation_alerts.append(
                 {
                     "thscode": c,
@@ -645,6 +780,7 @@ def evaluate_day(
                 "code": f["code"],
                 "thscode": c,
                 "name": f["name"],
+                "track_id": f.get("track_id", ""),
                 "track_name": f["track_name"],
                 "asset_class": f["asset_class"],
                 "valuation_mode": "pe5y" if (f["asset_class"] == "equity" and use_pe) else "bias60",
@@ -675,15 +811,18 @@ def evaluate_day(
         for b in buys:
             mult_v = float(b.get("multiplier", 1.0))
             m_tag = f" {mult_v:g}x" if mult_v > 1.0 else ""
-            parts.append(f"{b['track_name']}({b['code']}) {int(b['amount'])}元{m_tag}")
+            if b.get("track_id") == "sp500":
+                parts.append(f"美股宽基（拼盘） {int(b['amount'])}元{m_tag}")
+            else:
+                parts.append(f"{b['track_name']}({b['code']}) {int(b['amount'])}元{m_tag}")
         names = "、".join(parts)
         headline = f"今日买入 {len(buys)} 只共 {int(daily_new_cash)} 元：{names}"
     else:
         headline = "今日未动用新增预算，仅执行高切低换仓"
 
-    return {
+    result_obj = {
         "trade_date": trade_date,
-        "strategy_version": str(cfg.get("version", "2.0")),
+        "strategy_version": str(cfg.get("version", "2.1")),
         "headline": headline,
         "daily_buy_count": len(buys),
         "daily_new_cash": daily_new_cash,
@@ -701,3 +840,6 @@ def evaluate_day(
             "defensive_weight_pct": round(def_weight * 100.0, 1),
         },
     }
+    if us_quota_monitor is not None:
+        result_obj["us_quota_monitor"] = us_quota_monitor
+    return result_obj

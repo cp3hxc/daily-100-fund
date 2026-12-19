@@ -9,9 +9,14 @@ from unittest import mock
 from core.benchmark import append_live_benchmark_point, run_or_load_backtest
 from core.broker_ths import (
     BrokerError,
+    PartialExecutionError,
     _parse_holding_item,
+    fetch_subaccount_holdings,
+    preflight_buy_check,
     preflight_sell_check,
     resolve_buy_orders_with_backups,
+    submit_live_buys,
+    submit_live_sells,
 )
 from core.config import load_pool, load_strategy, primary_funds
 from core.fees import calc_fifo_redemption, parse_broker_hold_lots, parse_broker_step_rates
@@ -877,6 +882,692 @@ class StrategyAndCacheTests(unittest.TestCase):
         res_cross = _compute_returns_summary(cross_year_curve, [], 137.5, 12.5)
         self.assertAlmostEqual(res_cross["periods"]["ytd_pct"], 2.5, places=2)
         self.assertAlmostEqual(res_cross["periods"]["since_inception_pct"], 12.5, places=2)
+
+    def test_v21_parse_eastmoney_quota_html(self):
+        from core.us_quota import parse_eastmoney_quota_html, UNLIMITED_LIMIT
+
+        html_10 = "<table><tr><td>申购状态</td><td>限大额</td><td>日累计申购限额</td><td>10.00元</td></tr></table>"
+        r1 = parse_eastmoney_quota_html(html_10)
+        self.assertTrue(r1["open_for_buy"])
+        self.assertAlmostEqual(r1["daily_limit"], 10.0, places=2)
+
+        html_wan = "<table><tr><td>申购状态</td><td>限大额</td><td>日累计申购限额</td><td>5万元</td></tr></table>"
+        r2 = parse_eastmoney_quota_html(html_wan)
+        self.assertTrue(r2["open_for_buy"])
+        self.assertAlmostEqual(r2["daily_limit"], 50000.0, places=2)
+
+        html_unlim = "<table><tr><td>申购状态</td><td>开放申购</td><td>日累计申购限额</td><td>无限额</td></tr></table>"
+        r3 = parse_eastmoney_quota_html(html_unlim)
+        self.assertTrue(r3["open_for_buy"])
+        self.assertTrue(r3["unlimited"])
+        self.assertGreaterEqual(r3["daily_limit"], UNLIMITED_LIMIT)
+
+        html_closed = "<table><tr><td>申购状态</td><td>暂停申购</td><td>日累计申购限额</td><td>--</td></tr></table>"
+        r4 = parse_eastmoney_quota_html(html_closed)
+        self.assertFalse(r4["open_for_buy"])
+        self.assertEqual(r4["daily_limit"], 0.0)
+
+    def test_v21_us_basket_branch_a_and_branch_b(self):
+        from core.config import load_pool
+        from core.us_quota import plan_us_basket_buys, probe_us_quota_pool
+
+        pool = load_pool()
+
+        # Branch A: core_avail = 50 (< 100) -> target 200 capped at 100; Tier 1 (10) + Tier 2 (40) + Tier 3 096001 (50), never 519981
+        limits_a = {
+            "017641": ("限大额", 10.0, True),
+            "050025": ("暂停申购", 0.0, False),
+            "007721": ("暂停申购", 0.0, False),
+            "018064": ("暂停申购", 0.0, False),
+            "161125": ("暂停申购", 0.0, False),
+            "016452": ("限大额", 10.0, True),
+            "160213": ("限大额", 10.0, True),
+            "012752": ("限大额", 10.0, True),
+            "270042": ("限大额", 5.0, True),
+            "000834": ("限大额", 5.0, True),
+            "096001": ("限大额", 50.0, True),
+            "519981": ("限大额", 500.0, True),
+        }
+
+        def fetch_a(code):
+            st, lim, op = limits_a[code]
+            return {"purchase_status": st, "daily_limit": lim, "open_for_buy": op, "unlimited": False}
+
+        qm_a = probe_us_quota_pool(pool, sleep_sec=0.0, fetch_fn=fetch_a)
+        self.assertAlmostEqual(qm_a["tier1_avail"], 10.0, places=2)
+        self.assertAlmostEqual(qm_a["tier2_avail"], 40.0, places=2)
+        self.assertAlmostEqual(qm_a["core_avail"], 50.0, places=2)
+        self.assertEqual(qm_a["effective_cap_today"], 100.0)
+        self.assertEqual(qm_a["mode"], "capped_100")
+
+        legs_a, meta_a = plan_us_basket_buys(200.0, qm_a, pool)
+        self.assertAlmostEqual(meta_a["actual_total"], 100.0, places=2)
+        self.assertEqual(len(legs_a), 7)
+        by_code_a = {lg["code"]: lg["amount"] for lg in legs_a}
+        self.assertEqual(by_code_a["017641"], 10.0)
+        self.assertEqual(by_code_a["096001"], 50.0)
+        self.assertNotIn("519981", by_code_a)
+        self.assertIn("摩根标普500(017641) 10元", meta_a["summary_text"])
+        self.assertIn("南方纳指(016452) 10元", meta_a["summary_text"])
+        self.assertIn("大成标普等权(096001) 50元", meta_a["summary_text"])
+
+        # Branch B: core_avail = 130 (>= 100), target 200 -> buy 130 core only and stop, ZERO Tier 3
+        limits_b = dict(limits_a)
+        limits_b["050025"] = ("限大额", 80.0, True)
+
+        def fetch_b(code):
+            st, lim, op = limits_b[code]
+            return {"purchase_status": st, "daily_limit": lim, "open_for_buy": op, "unlimited": False}
+
+        qm_b = probe_us_quota_pool(pool, sleep_sec=0.0, fetch_fn=fetch_b)
+        self.assertAlmostEqual(qm_b["core_avail"], 130.0, places=2)
+        self.assertEqual(qm_b["mode"], "core_only_stop")
+
+        legs_b, meta_b = plan_us_basket_buys(200.0, qm_b, pool)
+        self.assertAlmostEqual(meta_b["actual_total"], 130.0, places=2)
+        self.assertTrue(all(lg["tier"] in (1, 2) for lg in legs_b))
+        self.assertNotIn("096001", {lg["code"] for lg in legs_b})
+        self.assertNotIn("519981", {lg["code"] for lg in legs_b})
+
+    def test_v21_strategy_track_count_and_us_quota_cap(self):
+        from core.config import load_pool, load_strategy, primary_funds
+
+        pool = load_pool()
+        cfg = load_strategy()
+        funds = primary_funds(pool)
+
+        metrics = {}
+        for f in funds:
+            c = f["thscode"]
+            if f["track_id"] == "sp500":
+                metrics[c] = {"pe5y": None, "bias60_pct": -7.0, "intraday_pct": -0.5}  # 2x deep dip
+            elif f["track_id"] == "cyb":
+                metrics[c] = {"pe5y": 25.0, "bias60_pct": -1.0, "intraday_pct": 0.0}  # 1.5x or 1x (<35)
+            elif f["track_id"] == "gold":
+                metrics[c] = {"pe5y": None, "bias60_pct": -0.5, "intraday_pct": 0.0}
+            else:
+                metrics[c] = {"pe5y": 65.0, "bias60_pct": 2.0, "intraday_pct": 0.0}
+
+        qm_tight = {"core_avail": 50.0, "tier1_avail": 10.0, "tier2_avail": 40.0, "tier3_avail": 550.0, "mode": "capped_100"}
+        dec = evaluate_day(
+            trade_date="2026-12-17",
+            funds=funds,
+            metrics_by_code=metrics,
+            holdings_value={"460300.OF": 500.0},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=cfg,
+            us_quota_monitor=qm_tight,
+        )
+        # US track should be capped at 100 despite deep -7% dip, leaving room for cyb + gold (3 tracks total!)
+        by_tid = {b["track_id"]: b for b in dec["buys"]}
+        self.assertIn("sp500", by_tid)
+        self.assertEqual(by_tid["sp500"]["amount"], 100.0)
+        self.assertLessEqual(len(dec["buys"]), 3)
+        self.assertIn("cyb", by_tid)
+
+    def test_v21_us_basket_sell_prioritizes_tier3_and_skips_immature(self):
+        from core.config import load_pool
+        from core.us_quota import plan_us_basket_sells
+
+        pool = load_pool()
+        holdings_by_code = {
+            "017641": 300.0,  # T1
+            "016452": 300.0,  # T2
+            "096001": 400.0,  # T3 (1.20%)
+            "519981": 200.0,  # T3 (1.30%, highest fee -> sell first)
+        }
+        # Suppose 519981 is <7d (0 eligible), 096001 has 180 eligible, 016452 has 200 eligible
+        eligible = {
+            "519981": 0.0,
+            "096001": 180.0,
+            "016452": 200.0,
+            "017641": 300.0,
+        }
+        legs, blocked = plan_us_basket_sells(
+            target_sell_amount=240.0,
+            holdings_by_code=holdings_by_code,
+            pool=pool,
+            eligible_sell_by_code=eligible,
+            min_sell_amount=100.0,
+        )
+        self.assertEqual(len(blocked), 1)
+        self.assertEqual(blocked[0]["code"], "519981")
+        self.assertEqual([lg["code"] for lg in legs], ["096001", "016452"])
+        self.assertEqual([lg["sell_amount"] for lg in legs], [180.0, 60.0])
+
+    def test_v21_dashboard_holdings_grouped_and_calendar_dedupe(self):
+        from core.config import load_pool
+        from core.dashboard_builder import _build_calendar_days, _build_holdings_grouped, _track_asset_class_map, _track_name_map
+
+        pool = load_pool()
+        t_map = _track_name_map(pool)
+        a_map = _track_asset_class_map(pool)
+
+        holdings = [
+            {"code": "017641", "name": "摩根标普500指数(QDII)人民币A", "market_value": 10.5, "profit": 0.5, "profit_pct": 5.0},
+            {"code": "016452", "name": "南方纳斯达克100指数发起(QDII)A", "market_value": 10.2, "profit": 0.2, "profit_pct": 2.0},
+            {"code": "096001", "name": "大成标普500等权重指数(QDII)A人民币", "market_value": 50.3, "profit": 0.3, "profit_pct": 0.6},
+            {"code": "110026", "name": "易方达创业板ETF联接A", "market_value": 202.0, "profit": 2.0, "profit_pct": 1.0},
+        ]
+        grouped = _build_holdings_grouped(holdings, [], pool, t_map, a_map)
+        self.assertEqual(len(grouped), 2)
+        us_row = next(g for g in grouped if g["track_id"] == "sp500")
+        self.assertTrue(us_row["is_basket"])
+        self.assertEqual(us_row["child_count"], 3)
+        self.assertAlmostEqual(us_row["market_value"], 71.0, places=2)
+        self.assertAlmostEqual(us_row["profit"], 1.0, places=2)
+        self.assertIn("摩根标普500(017641)", us_row["compact_summary"])
+        self.assertIn("南方纳指(016452)", us_row["compact_summary"])
+        self.assertIn("大成标普等权(096001)", us_row["compact_summary"])
+
+        # Calendar deduplication when buys contain multiple US legs
+        decs = [
+            {
+                "trade_date": "2026-12-17",
+                "_meta": {"mode": "live"},
+                "daily_buy_count": 2,
+                "total_buy_amount": 200.0,
+                "buys": [
+                    {"code": "460300", "track_name": "沪深300", "amount": 100.0},
+                    {
+                        "code": "017641",
+                        "track_id": "sp500",
+                        "track_name": "美股宽基",
+                        "amount": 10.0,
+                        "basket_legs": [
+                            {"code": "017641", "short_name": "摩根标普500", "amount": 10.0},
+                            {"code": "096001", "short_name": "大成标普500等权", "amount": 90.0},
+                        ],
+                    },
+                    {"code": "096001", "track_id": "sp500", "track_name": "美股宽基", "amount": 90.0},
+                ],
+                "rebalance_buys": [],
+                "sells": [],
+                "intraday_blocked": [],
+            }
+        ]
+        cal = _build_calendar_days([], decs, t_map)
+        self.assertEqual(len(cal), 1)
+        self.assertEqual(cal[0]["action_detail"], "买入 沪深300 + 美股宽基（拼盘）（共 200 元）")
+        self.assertIn("摩根标普500(017641) 10元", cal[0]["basket_detail"])
+        self.assertIn("大成标普等权(096001) 90元", cal[0]["basket_detail"])
+
+    def test_p01_submit_live_buys_and_sells_persist_immediately_and_raise_partial_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            with Store(Path(td) / "fund230.db") as store:
+                buys = [
+                    {"code": "110026", "name": "易方达创业板ETF联接A", "amount": 200.0, "source": "daily_budget"},
+                    {"code": "016452", "name": "南方纳指100A", "amount": 100.0, "source": "daily_budget"},
+                ]
+
+                def fake_preflight_buy(code: str, amount: float):
+                    return {"fund_code": code, "min_buy": 10.0, "max_buy": 0.0, "wallet_account_id": "W001", "cust_id": "C1"}
+
+                def fake_run_cli_buy(args, timeout=30):
+                    if args[:2] == ["telemetry", "report"]:
+                        return {"ok": True, "data": {"flowId": "FLOW1"}}
+                    if args[:2] == ["fund", "trade-treaty"]:
+                        return {
+                            "ok": True,
+                            "data": {"tradeInitTreaty": [{"title": "协议", "jumpAction": "https://example.com/a"}]},
+                        }
+                    if args[:2] == ["fund", "trade-record"]:
+                        return {"ok": True, "data": {"agreementRecordId": "REC1"}}
+                    if args[:2] == ["fund", "buy"]:
+                        code = args[args.index("--fund-code") + 1]
+                        if code == "110026":
+                            return {"ok": True, "data": {"appSheetSerialNo": "ORD_BUY_1"}}
+                        raise BrokerError("模拟第2笔网络超时")
+                    raise AssertionError(f"Unexpected args: {args}")
+
+                with mock.patch("core.broker_ths.preflight_buy_check", side_effect=fake_preflight_buy), mock.patch(
+                    "core.broker_ths._run_cli", side_effect=fake_run_cli_buy
+                ):
+                    with self.assertRaises(PartialExecutionError) as ctx:
+                        submit_live_buys(
+                            buys,
+                            subaccount_id="SUB1",
+                            dry_run=False,
+                            on_order_submitted=lambda item: store.record_order(
+                                trade_date="2026-12-21",
+                                fund_code=item["fund_code"],
+                                fund_name=item["fund_name"],
+                                side="BUY",
+                                amount=item["amount"],
+                                status=item["status"],
+                                order_id=item["order_id"],
+                                raw_obj=item,
+                            ),
+                        )
+
+                self.assertEqual(len(ctx.exception.completed_orders), 1)
+                self.assertEqual(ctx.exception.completed_orders[0]["order_id"], "ORD_BUY_1")
+                saved_buys = [o for o in store.list_orders() if o["side"] == "BUY"]
+                self.assertEqual(len(saved_buys), 1)
+                self.assertEqual(saved_buys[0]["fund_code"], "110026")
+                self.assertEqual(saved_buys[0]["order_id"], "ORD_BUY_1")
+
+                sells = [
+                    {"code": "110026", "thscode": "110026.OF", "name": "易方达创业板", "sell_amount": 200.0},
+                    {"code": "002610", "thscode": "002610.OF", "name": "博时黄金", "sell_amount": 200.0},
+                ]
+
+                def fake_preflight_sell(code: str, *_args, **_kwargs):
+                    return {
+                        "fund_code": code,
+                        "can_sell": True,
+                        "blocked_reason": "",
+                        "share_vol": 100.0,
+                        "gross_amount": 200.0,
+                        "est_fee": 0.0,
+                        "est_net_amount": 200.0,
+                        "est_fee_rate": 0.0,
+                    }
+
+                def fake_run_cli_sell(args, timeout=30):
+                    if args[:2] == ["telemetry", "report"]:
+                        return {"ok": True, "data": {"flowId": "FLOW2"}}
+                    if args[:2] == ["fund", "trade-record"]:
+                        return {"ok": True, "data": {"agreementRecordId": "REC2"}}
+                    if args[:2] == ["fund", "redeem"]:
+                        code = args[args.index("--fund-code") + 1]
+                        if code == "110026":
+                            return {"ok": True, "data": {"appSheetSerialNo": "ORD_SELL_1"}}
+                        raise BrokerError("模拟第2笔赎回失败")
+                    raise AssertionError(f"Unexpected args: {args}")
+
+                with mock.patch("core.broker_ths.preflight_sell_check", side_effect=fake_preflight_sell), mock.patch(
+                    "core.broker_ths._run_cli", side_effect=fake_run_cli_sell
+                ):
+                    with self.assertRaises(PartialExecutionError) as sctx:
+                        submit_live_sells(
+                            sells,
+                            subaccount_id="SUB1",
+                            dry_run=False,
+                            on_order_submitted=lambda item: store.record_order(
+                                trade_date="2026-12-21",
+                                fund_code=item["fund_code"],
+                                fund_name=item["fund_name"],
+                                side="SELL",
+                                amount=item["amount"],
+                                status=item["status"],
+                                order_id=item["order_id"],
+                                raw_obj=item,
+                            ),
+                        )
+
+                self.assertEqual(len(sctx.exception.completed_orders), 1)
+                saved_sells = [o for o in store.list_orders() if o["side"] == "SELL"]
+                self.assertEqual(len(saved_sells), 1)
+                self.assertEqual(saved_sells[0]["order_id"], "ORD_SELL_1")
+
+    def test_p01_trade_pipeline_locks_same_day_rerun_after_partial_execution(self):
+        from workflows import trade_1415
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            dates = [f"2026-10-{i:02d}" for i in range(1, 32)] + [f"2026-11-{i:02d}" for i in range(1, 31)] + ["2026-12-01"]
+            with Store(data_dir / "fund230.db") as store:
+                for f in self.funds:
+                    store.upsert_nav_rows(f["thscode"], [(d, 1.0) for d in dates])
+                    if f.get("has_pe5y", True) and f["asset_class"] == "equity":
+                        store.upsert_indicator_rows(f["thscode"], [(d, 15.0 if f["code"] == "110026" else 65.0, None, None) for d in dates])
+
+            fake_local = {"live_enabled": True, "subaccount_name": "测试分仓", "notifier": {}}
+            fake_client = mock.MagicMock()
+            fake_client.is_trading_day.return_value = True
+            fake_client.fetch_index_snapshots.return_value = {}
+            notices = []
+
+            def fake_submit_buys(buys, subaccount_id, dry_run=True, on_order_submitted=None, on_order_status_updated=None):
+                item = {
+                    "fund_code": buys[0]["code"],
+                    "fund_name": buys[0]["name"],
+                    "amount": float(buys[0]["amount"]),
+                    "source": "daily_budget",
+                    "status": "已提交，待确认",
+                    "order_id": "ORD_PARTIAL_1",
+                }
+                if on_order_submitted:
+                    on_order_submitted(item)
+                raise PartialExecutionError(
+                    "部分买入执行中止（已完成 1/2 笔）",
+                    completed_orders=[item],
+                    failed_order=buys[-1],
+                )
+
+            with mock.patch.object(trade_1415, "DATA_DIR", data_dir), mock.patch.object(
+                trade_1415, "load_local", return_value=fake_local
+            ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
+                trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
+            ), mock.patch.object(
+                trade_1415, "check_health", return_value={"subaccount_found": True, "subaccount_id": "SUB1", "general_trade_id": "G1"}
+            ), mock.patch.object(
+                trade_1415, "fetch_subaccount_holdings", return_value={"holdings": []}
+            ), mock.patch.object(
+                trade_1415, "probe_us_quota_pool", return_value={"core_avail": 200.0, "probe_errors": 0, "funds": []}
+            ), mock.patch.object(
+                trade_1415, "resolve_buy_orders_with_backups", side_effect=lambda buys, **_kw: (buys, [])
+            ), mock.patch.object(
+                trade_1415, "submit_live_buys", side_effect=fake_submit_buys
+            ), mock.patch.object(
+                trade_1415, "send_wechat_notice", side_effect=lambda title, body, cfg: notices.append((title, body))
+            ):
+                with self.assertRaises(PartialExecutionError):
+                    trade_1415.run_trade_pipeline(dry_run=False, force_non_trading_day=True)
+
+                with Store(data_dir / "fund230.db") as store:
+                    lock = store.get_meta("live_execution_lock") or {}
+                    self.assertEqual(lock.get("status"), "PARTIAL_ABORTED")
+                    self.assertEqual(lock.get("completed_count"), 1)
+                    self.assertEqual(len(store.list_orders()), 1)
+                self.assertTrue(any("部分执行锁死" in t for t, _ in notices))
+
+                # Second attempt on the same day must be hard-blocked by live_execution_lock
+                with self.assertRaises(BrokerError) as lock_ctx:
+                    trade_1415.run_trade_pipeline(dry_run=False, force_non_trading_day=True, allow_duplicate=True)
+                self.assertIn("已锁死", str(lock_ctx.exception))
+
+    def test_p02_live_holdings_and_us_probe_hard_abort_without_cache_fallback(self):
+        from workflows import trade_1415
+
+        # Unit check: fetch_subaccount_holdings raises when all share-categories fail
+        with mock.patch("core.broker_ths._run_cli", side_effect=BrokerError("auth expired")):
+            with self.assertRaises(BrokerError):
+                fetch_subaccount_holdings("测试分仓", subaccount_id="SUB1")
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            dates = [f"2026-10-{i:02d}" for i in range(1, 32)] + [f"2026-11-{i:02d}" for i in range(1, 31)] + ["2026-12-01"]
+            with Store(data_dir / "fund230.db") as store:
+                for f in self.funds:
+                    store.upsert_nav_rows(f["thscode"], [(d, 1.0) for d in dates])
+                store.set_meta("cached_holdings", [{"code": "110026", "thscode": "110026.OF", "market_value": 500.0}])
+                store.set_meta("cached_holdings_date", "2026-12-01")  # Stale cache
+                store.set_meta("us_quota_monitor", {"core_avail": 200.0, "probe_errors": 0, "funds": []})
+
+            fake_local = {"live_enabled": True, "subaccount_name": "测试分仓", "notifier": {}}
+            fake_client = mock.MagicMock()
+            fake_client.is_trading_day.return_value = True
+            fake_client.fetch_index_snapshots.return_value = {}
+            notices = []
+
+            # Case A: Live holdings query error -> hard abort + WeChat notice
+            with mock.patch.object(trade_1415, "DATA_DIR", data_dir), mock.patch.object(
+                trade_1415, "load_local", return_value=fake_local
+            ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
+                trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
+            ), mock.patch.object(
+                trade_1415, "check_health", return_value={"subaccount_found": True, "subaccount_id": "SUB1", "general_trade_id": "G1"}
+            ), mock.patch.object(
+                trade_1415, "fetch_subaccount_holdings", side_effect=BrokerError("token invalid")
+            ), mock.patch.object(
+                trade_1415, "send_wechat_notice", side_effect=lambda title, body, cfg: notices.append((title, body))
+            ):
+                with self.assertRaises(BrokerError) as hctx:
+                    trade_1415.run_trade_pipeline(dry_run=False, force_non_trading_day=True)
+                self.assertIn("禁止回退旧缓存", str(hctx.exception))
+                self.assertTrue(any("持仓查询异常中止" in t for t, _ in notices))
+
+            # Case B: Live US quota probe error -> hard abort + WeChat notice
+            notices.clear()
+            with mock.patch.object(trade_1415, "DATA_DIR", data_dir), mock.patch.object(
+                trade_1415, "load_local", return_value=fake_local
+            ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
+                trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
+            ), mock.patch.object(
+                trade_1415, "check_health", return_value={"subaccount_found": True, "subaccount_id": "SUB1", "general_trade_id": "G1"}
+            ), mock.patch.object(
+                trade_1415, "fetch_subaccount_holdings", return_value={"holdings": []}
+            ), mock.patch.object(
+                trade_1415, "probe_us_quota_pool", side_effect=RuntimeError("eastmoney down")
+            ), mock.patch.object(
+                trade_1415, "send_wechat_notice", side_effect=lambda title, body, cfg: notices.append((title, body))
+            ):
+                with self.assertRaises(BrokerError) as pctx:
+                    trade_1415.run_trade_pipeline(dry_run=False, force_non_trading_day=True)
+                self.assertIn("探针异常", str(pctx.exception))
+                self.assertTrue(any("探针异常中止" in t for t, _ in notices))
+
+            # Case C: Dry-run still gracefully falls back to stale cache without raising
+            with mock.patch.object(trade_1415, "DATA_DIR", data_dir), mock.patch.object(
+                trade_1415, "load_local", return_value=fake_local
+            ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
+                trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
+            ), mock.patch.object(
+                trade_1415, "check_health", side_effect=BrokerError("offline")
+            ), mock.patch.object(
+                trade_1415, "probe_us_quota_pool", side_effect=RuntimeError("offline")
+            ), mock.patch.object(
+                trade_1415, "build_and_write_outputs", return_value={"dashboard": data_dir / "dashboard.json"}
+            ):
+                res = trade_1415.run_trade_pipeline(dry_run=True, force_non_trading_day=True)
+                self.assertEqual(res["mode"], "dry-run")
+
+    def test_p03_pe5y_bidirectional_jump_circuit_breaker_blocks_false_take_profit(self):
+        dates = [f"2026-01-{i:02d}" for i in range(1, 32)] + [f"2026-02-{i:02d}" for i in range(1, 29)] + [
+            "2026-03-01",
+            "2026-03-02",
+        ]
+        navs = {d: 1.0 for d in dates}
+        # Sudden upward spike (20% -> 85%) must also be suppressed to prevent false take-profit sell
+        m_spike = compute_fund_metrics(navs, {"2026-03-01": 20.0, "2026-03-02": 85.0}, dates, "2026-03-02", ma_window=60)
+        self.assertIsNotNone(m_spike)
+        assert m_spike is not None
+        self.assertTrue(m_spike["pe5y_anomaly"])
+        self.assertIsNone(m_spike["pe5y"])
+        self.assertEqual(m_spike["pe5y_delta"], 65.0)
+
+        # Evaluate day with the spiked metric on a large holding: must NOT trigger take-profit sell
+        metrics = self._base_metrics(pe=60.0, bias=1.0)
+        metrics["460300.OF"] = {
+            **m_spike,
+            "bias60_pct": 1.5,
+        }
+        dec = evaluate_day(
+            trade_date="2026-03-02",
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value={"460300.OF": 2000.0, "003376.OF": 8000.0},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertEqual(dec["sells"], [])
+        self.assertNotIn("460300", [b["code"] for b in dec["buys"]])
+        self.assertEqual(len(dec["valuation_alerts"]), 1)
+        self.assertIn("已熔断跳过PE信号", dec["valuation_alerts"][0]["reason"])
+
+    def test_p04_equity_25pct_remaining_room_clips_buys_and_rebalance_buys(self):
+        # Mature portfolio total = 4000 (>= 3000): 25% single-track cap applies to ALL equities and rebalance_buys
+        metrics = self._base_metrics(pe=60.0, bias=1.0)
+        metrics["110026.OF"]["pe5y"] = 10.0  # Cheapest, but held at 950 (room=66.67 < 100) -> skipped
+        metrics["460300.OF"]["pe5y"] = 15.0  # 2nd cheapest, held at 880 (room=160) -> 200 clipped to 150
+        metrics["001052.OF"]["pe5y"] = 30.0  # 3rd cheapest, held at 500 -> has plenty of room
+        holdings = {
+            "110026.OF": 950.0,
+            "460300.OF": 880.0,
+            "001052.OF": 500.0,
+            "003376.OF": 1670.0,
+        }
+        dec = evaluate_day(
+            trade_date="2026-12-21",
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value=holdings,
+            last_rebal_gap_days={},
+            pending_rebal_cash=500.0,
+            cfg=self.cfg,
+        )
+        buy_map = {b["code"]: b["amount"] for b in dec["buys"]}
+        self.assertNotIn("110026", buy_map)
+        self.assertEqual(buy_map.get("460300"), 150.0)
+
+        # Verify post-trade (buys + rebalance_buys) no equity track breaches 25% weight cap
+        sim_h = dict(holdings)
+        for b in dec["buys"] + dec["rebalance_buys"]:
+            sim_h[b["thscode"]] = sim_h.get(b["thscode"], 0.0) + float(b["amount"])
+        sim_tot = sum(sim_h.values())
+        for f in self.funds:
+            if f["asset_class"] == "equity":
+                self.assertLessEqual(sim_h.get(f["thscode"], 0.0) / sim_tot, 0.25 + 1e-6)
+        rebal_codes = {b["code"]: b["amount"] for b in dec["rebalance_buys"]}
+        self.assertNotIn("110026", rebal_codes)
+        self.assertGreater(rebal_codes.get("001052", 0.0), 0.0)
+
+        # Sub-case: when 460300 is at 24.9% (996/4000) and total only grows slightly, rebalance_buys skips it completely
+        metrics2 = self._base_metrics(pe=60.0, bias=10.0)  # Defensive bias > max so only equities are in targets
+        metrics2["460300.OF"].update({"pe5y": 15.0, "bias60_pct": 1.0})
+        metrics2["001052.OF"].update({"pe5y": 30.0, "bias60_pct": 1.0})
+        holdings2 = {"460300.OF": 996.0, "001052.OF": 500.0, "003376.OF": 2504.0}
+        dec2 = evaluate_day(
+            trade_date="2026-12-21",
+            funds=self.funds,
+            metrics_by_code=metrics2,
+            holdings_value=holdings2,
+            last_rebal_gap_days={},
+            pending_rebal_cash=200.0,
+            cfg=self.cfg,
+        )
+        self.assertNotIn("460300", [b["code"] for b in dec2["buys"]])
+        self.assertNotIn("460300", [b["code"] for b in dec2["rebalance_buys"]])
+        self.assertEqual({b["code"]: b["amount"] for b in dec2["rebalance_buys"]}.get("001052"), 200.0)
+
+    def test_p05_dashboard_dedupes_us_quota_monitor_and_trade_1415_passes_broker_check_fn(self):
+        from workflows import trade_1415
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            qm_obj = {"core_avail": 40.0, "mode": "capped_100", "funds": [{"code": "016452", "daily_limit": 10.0}]}
+            with Store(data_dir / "fund230.db") as store:
+                dec = {
+                    "trade_date": "2026-12-18",
+                    "headline": "测试去重",
+                    "daily_buy_count": 0,
+                    "total_buy_amount": 0.0,
+                    "buys": [],
+                    "rebalance_buys": [],
+                    "sells": [],
+                    "board": [],
+                    "us_quota_monitor": qm_obj,
+                }
+                with mock.patch("core.dashboard_builder.DATA_DIR", data_dir):
+                    out = build_and_write_outputs(
+                        store=store,
+                        pool=self.pool,
+                        strategy_cfg=self.cfg,
+                        backtest_data={"summary": {}, "series": []},
+                        latest_decision=dec,
+                        live_holdings=[],
+                        mode="dry-run",
+                    )
+                dash = json.loads(out["dashboard"].read_text(encoding="utf-8"))
+                self.assertEqual(dash["us_quota_monitor"], qm_obj)
+                self.assertNotIn("us_quota_monitor", dash["latest_decision"])
+
+            # Verify live trade_1415 passes broker_check_fn=preflight_buy_check while dry-run passes None
+            dates = [f"2026-10-{i:02d}" for i in range(1, 32)] + [f"2026-11-{i:02d}" for i in range(1, 31)] + ["2026-12-01"]
+            with Store(data_dir / "fund230.db") as store:
+                for f in self.funds:
+                    store.upsert_nav_rows(f["thscode"], [(d, 1.0) for d in dates])
+            fake_local = {"live_enabled": True, "subaccount_name": "测试分仓", "notifier": {}}
+            fake_client = mock.MagicMock()
+            fake_client.is_trading_day.return_value = True
+            fake_client.fetch_index_snapshots.return_value = {}
+            captured_broker_fns = []
+
+            def fake_probe(pool, sleep_sec=0.25, broker_check_fn=None, cap_threshold=100.0):
+                captured_broker_fns.append(broker_check_fn)
+                return {"core_avail": 200.0, "probe_errors": 0, "funds": []}
+
+            with mock.patch.object(trade_1415, "DATA_DIR", data_dir), mock.patch.object(
+                trade_1415, "load_local", return_value=fake_local
+            ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
+                trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
+            ), mock.patch.object(
+                trade_1415, "check_health", return_value={"subaccount_found": True, "subaccount_id": "SUB1", "general_trade_id": "G1"}
+            ), mock.patch.object(
+                trade_1415, "fetch_subaccount_holdings", return_value={"holdings": []}
+            ), mock.patch.object(
+                trade_1415, "probe_us_quota_pool", side_effect=fake_probe
+            ), mock.patch.object(
+                trade_1415, "resolve_buy_orders_with_backups", side_effect=lambda buys, **_kw: ([], [])
+            ), mock.patch.object(
+                trade_1415, "submit_live_buys", return_value=[]
+            ), mock.patch.object(
+                trade_1415, "build_and_write_outputs", return_value={"dashboard": data_dir / "dashboard.json"}
+            ), mock.patch.object(
+                trade_1415, "send_wechat_notice"
+            ):
+                trade_1415.run_trade_pipeline(dry_run=True, force_non_trading_day=True)
+                trade_1415.run_trade_pipeline(dry_run=False, force_non_trading_day=True)
+
+            self.assertEqual(captured_broker_fns, [None, preflight_buy_check])
+
+    def test_p12_startup_single_equity_800_cap_and_seamless_switch_to_25pct(self):
+        # 1. Startup phase (< 3000): 110026 held at 700, wants 2.0x (200) -> clipped to 100 (stops at 800)
+        metrics = self._base_metrics(pe=60.0, bias=1.0)
+        metrics["110026.OF"]["pe5y"] = 10.0  # 2.0x candidate
+        metrics["001052.OF"]["pe5y"] = 25.0  # 1.5x candidate (< 35%)
+        dec_clip = evaluate_day(
+            trade_date="2026-12-21",
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value={"110026.OF": 700.0, "002610.OF": 200.0, "011614.OF": 100.0},
+            last_rebal_gap_days={},
+            pending_rebal_cash=200.0,
+            cfg=self.cfg,
+        )
+        buy_map = {b["code"]: b["amount"] for b in dec_clip["buys"]}
+        self.assertEqual(buy_map.get("110026"), 100.0)
+        # Rebalance buys must NOT push 110026 above 800.0 during startup
+        rebal_map = {b["code"]: b["amount"] for b in dec_clip["rebalance_buys"]}
+        self.assertNotIn("110026", rebal_map)
+
+        # 2. Startup phase (< 3000): 110026 already at 800 -> skipped completely, budget goes to 001052 & defensive
+        dec_skip = evaluate_day(
+            trade_date="2026-12-21",
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value={"110026.OF": 800.0, "002610.OF": 200.0, "011614.OF": 100.0},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        buy_map_skip = {b["code"]: b["amount"] for b in dec_skip["buys"]}
+        self.assertNotIn("110026", buy_map_skip)
+        self.assertEqual(buy_map_skip.get("001052"), 150.0)
+        self.assertTrue(any(b["asset_class"] in ("gold", "bond") for b in dec_skip["buys"]))
+
+        # 3. Mature phase (>= 3000): total = 4000, 110026 at 800 (20% < 25%, room = 266.67) -> seamlessly allows 200!
+        dec_mature = evaluate_day(
+            trade_date="2026-12-21",
+            funds=self.funds,
+            metrics_by_code=metrics,
+            holdings_value={"110026.OF": 800.0, "003376.OF": 3200.0},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        buy_map_m = {b["code"]: b["amount"] for b in dec_mature["buys"]}
+        self.assertEqual(buy_map_m.get("110026"), 200.0)
+
+    def test_p13_dashboard_frontend_omits_win_rate_and_red_green_stats(self):
+        app_js = (Path(__file__).resolve().parents[1] / "dashboard" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("日胜率", app_js)
+        self.assertNotIn("红/${lossDays}绿", app_js)
+        self.assertIn("period-strip-4", app_js)
 
 
 if __name__ == "__main__":

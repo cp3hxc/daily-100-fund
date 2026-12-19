@@ -2,9 +2,9 @@
 
 # daily-100-fund
 
-### 每天两点半，让 AI 帮我花 100 块买基金
+### 每天花 100 块，让 AI 按死规矩帮你买基金
 
-**零第三方依赖 · 3 条透明规则 · 真金白银实盘公开**
+**「看到提醒我今天攒100」实盘同款开源 · 零第三方依赖 · 真金白银账本公开**
 
 **简体中文** · [English](README_EN.md)
 
@@ -14,7 +14,7 @@
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B_零依赖-1F3A5F?style=flat-square)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-[🚀 10 秒上手](#10-秒上手) · [📏 3 条人话规则](#规则就-3-条大白话策略-v20) · [🤖 WorkBuddy / 豆包接入](#10-秒上手) · [❓ 常见问题](#常见问题)
+[📋 开始前先看要准备啥](#开始前先看清你需要准备什么) · [🚀 3 分钟一键跑通](#3-分钟一键跑通电脑小白版) · [📱 只有手机怎么玩](#只有手机不想装任何软件) · [📏 规则与死规矩](#规则就-3-条外加-3-条防手痒死规矩策略-v21) · [⚙️ 开启全自动定时实盘](docs/AUTO_TRADING_GUIDE.md)
 
 </div>
 
@@ -23,164 +23,149 @@
 > [!IMPORTANT]
 > ### 🔴 实时公开实盘看板（真金白银，全网围观）
 >
-> **👉 [点击直达在线实盘看板：cp3hxc.github.io/daily-100-fund](https://cp3hxc.github.io/daily-100-fund/)**
+> **👉 [点这里直接看每天的公开账本与估值水温：cp3hxc.github.io/daily-100-fund](https://cp3hxc.github.io/daily-100-fund/)**
 >
-> | 实盘预算 | 交易节奏 | 看板同步机制 | 实盘与回测隔离 |
+> | 实盘预算 | 策略版本 | 看板同步方式 | 实盘与回测严格分开 |
 > | :--- | :--- | :--- | :--- |
-> | 基础 **100 元/份** (`1x/1.5x/2x`)<br/>单日封顶 **300 元** | 每个交易日 `14:15` 决策<br/>次日 `09:00` T+1 对账 | 本机实盘运行后**自动脱敏同步**至 GitHub Pages<br/>*(非交易日不更新；若本机离线则顺延至下次运行)* | 8 卡看板严格隔离**真实实盘**与**近 3 年回测**，<br/>绝不拿回测曲线冒充实盘 |
+> | 基础 **100 元/份** (`1x/1.5x/2x`)<br/>单日封顶 **300 元** | **V2.1**<br/>（含美股宽基限购拼单 + 起步期单只 800 元上限） | 本机实盘跑完后**自动脱敏同步**到 GitHub Pages<br/>*(周末休市不更新)* | 看板严格区分**真实实盘**和**近 3 年回测**，<br/>绝不拿回测曲线充当实盘 |
 
 <p align="center">
   <a href="https://cp3hxc.github.io/daily-100-fund/" target="_blank">
     <img src="docs/assets/dashboard-overview.png" alt="daily-100-fund 实时公开实盘看板" width="100%" />
   </a>
-  <br />
-  <em>▲ 点击图片直达在线实盘看板 v2.0（纯浅色暖纸主题 · 支持「完整工作台 / 公开出图视图」切换、14:15 风控体检条、盈亏+发车双维度月历与单卡纯净截图）</em>
 </p>
 
 ---
 
-## 这是干嘛的？（3 句人话）
+## 开始前先看清：你需要准备什么？
 
-GitHub 上很多 AI 炒股项目装几十个包、让几个大模型互相吵架烧 Token，真到下午两点半收盘前，你还是不知道买哪只。
+别一上来就被代码吓跑。这套工具是我自己每天实盘在用的，顺手开源出来，**不管你只有手机、有电脑想先试试模拟、还是想跟我一样连真钱实盘，都可以对号入座**：
 
-我只想要一个**简单、靠谱、敢真盘跑**的小工具：
-1. **不靠 AI 猜涨跌**：只按估值水位做确定性决策，30 秒就能看懂全部代码，没有黑盒。
-2. **零门槛跑起来**：纯 Python 3.9+ 标准库 + SQLite，**不用 `pip install`、不用 API Key**，5 秒拉真实净值出结果。
-3. **默认绝不动钱**：默认纯只读演练（`live_enabled: false`），只有你手动开启开关并授权交易 CLI 后才会下单。
+| 你属于哪种情况 | 需要准备什么 | 花费 / 门槛 | 能做到什么 |
+| :--- | :--- | :--- | :--- |
+| **1. 只有手机，不想装任何软件** | 手机浏览器 + 豆包 / DeepSeek / 元宝任意一个 App | **0 元 · 0 安装** | 直接打开[公开估值看板](https://cp3hxc.github.io/daily-100-fund/)看今天贵不贵，再复制一段[手机体检提示词](docs/MOBILE_PROMPT.md)帮你买前防手痒 |
+| **2. 有电脑，先免费跑模拟演练（推荐先走这步）** | Mac / Windows 电脑 + Python 3.9+ + 任意桌面 AI（**WorkBuddy / 千问办公 / 豆包桌面端 / Antigravity / Claude Code / Cursor**，或直接敲 4 行命令） | **0 账号 · 0 费用 · 约 3 分钟** | 自动拉近 3~5 年免费公开净值，每天算模拟买哪只、买多少，并在浏览器打开和你看到的一模一样的本地看板 |
+| **3. 想跟我一样连真钱实盘（完全体）** | 在上面第 2 步基础上，自己再备齐 3 样：<br>① **同花顺爱基金账户**（强烈建议单独开一个分仓，不和原有持仓混在一起）<br>② **同花顺官方基金交易 Skill**：[`Hithink-Tech-Org/ThsFund-Skill`](https://github.com/Hithink-Tech-Org/ThsFund-Skill)（`aijijin >= 0.3.0`）<br>③ **估值数据源**（默认免费公开净值就能跑；想看近 5 年 PE 分位和盘中涨跌，再按需配一个同花顺 `FUYAO_API_KEY`） | 需自有基金账户 + 官方工具授权 | 每天收盘前自动拉数算方案：默认**先发方案等你点确认再买**，熟手也可按[全自动定时指南](docs/AUTO_TRADING_GUIDE.md)配置无人值守定时下单 |
 
----
-
-## 规则就 3 条大白话（策略 V2.0）
-
-盯 **9 只跨市场低费率场外基金**（5 只 A 股宽基：沪深300 / 中证500 / 创业板 / 科创50 / 中证红利 + 1 只美股：**标普500** + 2 只防守：黄金 / 国开债 + 1 只弹药库：**超短债存钱罐**，全部可在 [`config/pool.json`](config/pool.json) 自由替换，QDII 限购自动切换备用标的）。
-
-每个交易日 `14:15`，基础份额 **100 元**，单日总预算封顶 **300 元**：
-
-1. **便宜就加码买权益（`1.0x / 1.5x / 2.0x` 系数）**：按估值深度动态加权——常规低估 `100 元 (1x)`、中度低估 `150 元 (1.5x)`、深度低估 `200 元 (2x)`，最多挑 2 只且总预算严格控制在 **300 元封顶**（单只仓位 `>= 25%` 暂停加仓）。内置 **盘中防翻车硬过滤**：盘中急拉 `> +2%` 自动拦截防追高，急跌 `<= -1.5%` 优先加分，近 5 年 PE 分位单日跳变 `> 15%` 自动标黄告警。
-2. **留黄金国债打底 + 高位自动存「超短债存钱罐」**：黄金+国债合计不到 30%（上限 40%）时补 100 元更便宜的金或债；**全市场偏贵买不下权益时，自动把 100 元存进超短债存钱罐**（兼具攒钱与零空转，上限 30%），绝不追高也不荒废存钱习惯。
-3. **涨贵了高切低 + 大跌从存钱罐抽弹药**：权益或黄金（偏离 60 日均线 `>= +8%`）涨贵或超仓且满 15 个交易日冷却期，按 **FIFO `>= 7` 天免 1.5% 惩罚费**守卫卖出 `20%` 落袋换进便宜的；当出现深度低估机会且超短债持仓 `>= 200 元`（满 7 天免赎回费）时，自动抽调 `25%` 弹药加码抄底。
-
-> **近 3 年同口径历史回测（`2023-12-18 ~ 2026-12-15`，728 个交易日）**：总收益 **`+21.53%`**（同期沪深 300 定投 `+7.13%`，超额 `+14.40%`；9 只等权定投 `+12.72%`），年化 **XIRR `+12.22%`**，最大回撤 **`-15.25%`**（Calmar `0.80`），`0` 天观望空转（含 `192` 天存钱罐攒钱、`29` 次低估抽弹药、`10` 次黄金高位止盈）。
-
-<details>
-<summary>查看具体阈值参数与完整截图（PE 分位 / 60 日均线 / 每日战报）</summary>
-
-- **精确参数**（详见 [`config/strategy.json`](config/strategy.json)）：A 股宽基看近 5 年 PE 分位 `< 50%`（`<= 35%` 为 `1.5x`，`<= 20%` 为 `2.0x`），科创 50 改用 60 日均线偏离 `<= -3%`（`< -6%` 为 `1.5x`，`< -10%` 为 `2.0x`），标普 500 改用 60 日均线偏离 `<= 0%`（`< -4%` 为 `1.5x`，`>= +8%` 触发止盈）；盘中防追高 `max_intraday_buy_pct: 2.0%`、急跌优先 `intraday_dip_bonus_pct: -1.5%`、估值单日跳变告警 `pe5y_jump_alert_pct: 15.0%`；所有赎回强制执行 FIFO `>= 7` 天免惩罚费与最低 `100` 元起卖守卫。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/card-radar.png" alt="9 只基金估值水位表" width="100%" />
-      <br />
-      <sub><b>9 大资产估值水温表</b>：一眼扫出 A 股 / 标普500 / 金债 / 存钱罐水位</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/card-perf.png" alt="近 3 年历史回测 vs 双基准" width="100%" />
-      <br />
-      <sub><b>近 3 年历史回测</b>：+21.53% / XIRR +12.22% vs 9 只等权与沪深 300</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="docs/assets/card-poster.png" alt="每日操作战报单卡" width="460" />
-</p>
-
-</details>
+> **丑话说在前头**：这不是预测明天涨停的算命软件。它只干一件事——**靠死规矩替你管住手**，便宜时多买一点，涨疯了不追高，满 7 天才考虑落袋，绝不乱花钱。
 
 ---
 
-## 10 秒上手
+## 3 分钟一键跑通（电脑小白版）
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="daily-100-fund 12 秒快速演示：零依赖演练到 8 卡看板" width="100%" />
-  <br />
-  <em>▲ 12 秒看完全流程：零依赖环境自检 → 演练决策 → 8 卡实时看板</em>
-</p>
+### 方式 A：复制一句话，让桌面 AI 帮你全自动装好（推荐）
 
-### 方式一：一句话让 AI Agent 帮你自动装（WorkBuddy / 豆包桌面端 / Claude Code / Cursor / OpenClaw）
+支持 **WorkBuddy、千问办公（QwenWork）、豆包桌面端、Antigravity、Claude Code、Cursor** 等任意能操作本地终端的 AI 助手。
 
-不想敲命令行？直接把下面这段话复制发给你的 Agent（内置保姆级 [`SKILL.md`](SKILL.md) 引导，Windows / macOS 通用）：
+直接把下面这段话完整复制发给你的桌面 AI：
 
 ```text
-请帮我把 https://github.com/cp3hxc/daily-100-fund 部署到本地并跑通演练模式：
-1. 如果本机没装 git，可以直接下载 GitHub 仓库 ZIP 解压；
-2. 先运行 workflows/cli.py doctor 检查 Python(>=3.9，Windows 兼容 py -3 / python) 环境；
-3. 严禁开启实盘下单（保持默认 live_enabled: false），依次运行 init 和 run --dry-run；
-4. 启动本地 8 卡看板（serve --port 8230），把浏览器访问地址和今日模拟决策摘要发给我。
+请帮我把开源项目 https://github.com/cp3hxc/daily-100-fund 装到我电脑上，按项目里的 SKILL.md 分两步走：
+
+第一步（先 3 分钟免费跑通模拟，绝不动真钱）：
+1. 如果我电脑没装 git，直接下载 GitHub 仓库的 main.zip 解压到一个干净文件夹；
+2. 检查我电脑的 Python（>=3.9，Windows 自动兼容 py -3 / python），并运行 workflows/cli.py doctor；
+3. 严禁开启实盘下单（保持默认 live_enabled: false），依次运行 init 和 daily --dry-run；
+4. 启动本地看板（serve --port 8230，端口被占会自动顺延），把实际浏览器地址和今天的模拟决策用大白话发给我看。
+
+第二步（等我看到模拟看板跑通后）：
+把进阶可选菜单列给我，问我想不想继续配下面任意一项：
+① 升级 PE 估值数据源（FUYAO_API_KEY）
+② 接入同花顺爱基金账户与官方 ThsFund-Skill（聊天确认下单）
+③ 开启每天收盘前全自动定时运行 + 微信/飞书推送
+④ 改成我自己的基金池和每天预算。
 ```
 
-### 方式二：零电脑开机——白嫖 GitHub Actions 每天 14:15 手机推送（推荐 🔥）
+> 仓库内置了完整的 [`SKILL.md`](SKILL.md)，桌面 AI 读完会自动按步骤处理，全程不需要你背命令。
 
-不想在自己电脑装环境或挂定时任务？本仓库已开启 **Template Repository**：
-1. 点击右上角绿色 **`Use this template`**（或 **Fork**）复制到你自己的仓库；
-2. 在仓库 `Settings → Secrets and variables → Actions` 中添加 Variable `ENABLE_DAILY_BRIEF=true`；
-3. 按需添加推送 Secret：`NOTIFIER_PROVIDER`（支持 `serverchan` / `pushplus` / `wecom` / `feishu`）与 `NOTIFIER_TOKEN`，每个交易日 `14:15` 自动发送纯只读估值日报到你手机（也可以在 `Actions` 页手动点击 `Run workflow` 立刻体验）。
-
-### 方式三：自己敲 4 行命令（零依赖、零 Key 跑真实数据）
+### 方式 B：自己敲 4 行命令（纯 Python 标准库，不用 `pip install`）
 
 ```bash
 git clone https://github.com/cp3hxc/daily-100-fund.git && cd daily-100-fund
-python3 workflows/cli.py init          # 免费拉取 9 只基金近 3~5 年真实净值 + 跑回测
-python3 workflows/cli.py run --dry-run # 生成今天的模拟买/不买决策（纯演练，不下单）
-python3 workflows/cli.py serve         # 打开 http://127.0.0.1:8230 看你的 8 卡看板
+python3 workflows/cli.py init          # 免费拉取近 3~5 年真实净值 + 跑历史回测
+python3 workflows/cli.py run --dry-run # 生成今天的模拟买/不买方案（纯演练，不下单）
+python3 workflows/cli.py serve         # 打开 http://127.0.0.1:8230 看本地看板
 ```
 
-> **只需要离线看一眼效果？** 跳过 `init`，直接 `python3 workflows/cli.py serve --demo`（3 秒启动内置演示看板）。
+Windows 用户把 `python3` 换成 `py -3` 即可。如果只想先离线看一眼界面效果，直接跑 `python3 workflows/cli.py serve --demo`（3 秒启动内置演示看板）。
 
-### 方式四：网页版豆包 / 扣子等纯云端 Agent（零部署）
+---
 
-直接把每日同步的公开脱敏接口喂给云端 Agent，即可搭建“每日估值播报助手”：
-- 公开数据 JSON：`https://cp3hxc.github.io/daily-100-fund/data/dashboard.json`
+## 只有手机，不想装任何软件？
+
+完全不用折腾电脑，两个零安装小工具直接用：
+
+1. **直接看公开估值水温**：手机浏览器打开 [cp3hxc.github.io/daily-100-fund](https://cp3hxc.github.io/daily-100-fund/)，一眼看今天 9 类资产哪些便宜、哪些偏贵。
+2. **用手机 AI 帮你防冲动**：打开 [`docs/MOBILE_PROMPT.md`](docs/MOBILE_PROMPT.md)，把里面的大白话提示词复制到**豆包 / DeepSeek / 元宝**，把今天想买的基金或者看板截图发给它，它会照着同款 3 条死规矩帮你算今天该不该买、该买多少。
+3. **不想开电脑也想每天收手机提醒（可选）**：点本仓库右上角 **`Use this template`**（或 **Fork**），在仓库 `Settings → Secrets and variables → Actions` 里添加 Variable `ENABLE_DAILY_BRIEF=true`，再配上推送 Secret（`NOTIFIER_PROVIDER` 支持 `serverchan` / `pushplus` / `wecom` / `feishu`，加 `NOTIFIER_TOKEN`），每个交易日收盘前就会自动把只读模拟日报发到你手机上。
+
+---
+
+## 规则就 3 条，外加 3 条防手痒死规矩（策略 V2.1）
+
+一共盯 **9 类低费率场外基金**（5 只 A 股宽基：沪深300 / 中证500 / 创业板 / 科创50 / 中证红利 + **1 组美股宽基限购自动拼盘** + 黄金 + 利率债 + 超短债存钱罐，所有标的都可以在 [`config/pool.json`](config/pool.json) 里换成你自己的）。
+
+### 每天怎么决定买什么？
+
+1. **便宜就多买一点，单日封顶 300 块**：基础 1 份是 **100 元**。普通低估买 `100 元`，再便宜一档买 `150 元`，很便宜时买 `200 元`。一天最多挑 2 只权益基金，总花费死卡 **300 元封顶**。
+2. **配黄金和国债稳住心跳，全贵时照常存钱罐**：黄金 + 国债合计不到总仓位 30% 时（上限 40%），顺手补 100 元更便宜的那个；如果股票全线偏贵买不下手，自动把 100 元存进**超短债存钱罐**（上限 30%），既不追高，也不荒废每天攒钱的习惯。
+3. **涨贵了卖两成落袋，大跌了从存钱罐抽钱抄底**：权益或黄金涨贵/超仓且离上次调仓满 15 个交易日时，卖出 `20%` 落袋换进便宜的；遇到深度低估、且超短债存钱罐（C 类满 7 天 0 赎回费）里有 `>= 200 元` 满 7 个自然日的钱时，自动抽 `25%` 出来加码抄底。
+
+### 怎么防止 AI 瞎买乱卖？（3 条死规矩）
+
+1. **盘中急涨超过 `+2%` 直接跳过**：当天涨太猛绝不追高；反而盘中急跌 `<= -1.5%` 时会优先考虑。
+2. **起步期单只股票基金最多买 800 块**：总仓位还没到 3000 元时，单只股票基金买到 `800 元` 就自动暂停加仓（总仓位超过 3000 元后，自动切回单只不超过 `25%`），防止刚起步就把所有钱全押进一只跌跌不休的基金里。
+3. **没满 7 个自然日绝不卖**：所有卖出动作强制按「先买的先卖」检查每一笔买入是否满 **7 个自然日**，避开 1.5% 的短线惩罚赎回费；另外针对美股 QDII（投资海外的场外基金）经常单日限购 10 元/50 元的痛点，内置了 `core/us_quota.py` **自动限额探测与多基金拼单**，凑不够 100 元就自动补足或换备选。
 
 <details>
-<summary>进阶配置：升级 PE 估值数据源 / 每天 14:15 定时运行 / 解锁实盘</summary>
+<summary>展开查看完整参数与 3 年同口径回测对比（2023-12 ~ 2026-12）</summary>
 
-1. **升级 PE 估值源（可选）**：设置环境变量 `FUYAO_API_KEY`（[同花顺 Fuyao API](https://fuyao.aicubes.cn/docs/quickstart/)），自动从 60 日均线升级为近 5 年 PE 分位 + 盘中快照。
-2. **每天自动定时跑**：运行 `python3 workflows/cli.py doctor` 会自动匹配当前系统的定时任务模板（`ops/install_macos_launchd.sh`、`ops/windows_task_scheduler.ps1`、`ops/crontab.example`）。
-3. **解锁真实实盘（可选）**：
-   - 复制配置：`cp config/local.example.json config/local.json`；
-   - 安装授权 [Hithink-Tech-Org/ThsFund-Skill](https://github.com/Hithink-Tech-Org/ThsFund-Skill)（`aijijin >= 0.3.0`，支持独立分仓与 0 折申购费）；
-   - 确认规则后将 `config/local.json` 中 `"live_enabled"` 改为 `true`，日常执行 `python3 workflows/cli.py daily`。
+- **详细参数**（见 [`config/strategy.json`](config/strategy.json)）：A 股宽基优先看近 5 年 PE 分位 `< 50%`（`<= 35%` 买 1.5 倍、`<= 20%` 买 2 倍；没配 PE 数据源时自动回退 60 日均线偏离，也就是比近 3 个月平均价便宜/贵多少）；科创 50 与美股宽基看 60 日均线偏离；近 5 年 PE 分位单日跳变 `> 15%` 自动标黄提醒；所有赎回最低 100 元起卖。
+- **近 3 年同口径历史回测（728 个交易日）**：总收益 `+21.53%`（同期沪深 300 定投 `+7.13%`，9 只等权定投 `+12.72%`），年化 XIRR `+12.22%`，最大回撤 `-15.25%`。（历史回测仅用于验证规则，绝不代表未来收益。）
 
 </details>
 
 ---
 
-## 安全红线与架构
+## 想跟我一样连真钱？两种下单方式你来选
 
-- **默认纯只读**：未手动修改 `live_enabled: true` 绝不触发任何交易接口。
-- **防重 + 严禁自动重试**：同日已有实盘订单拒绝重复提交；下单超时或异常立即中止，必须先查单核对，绝不盲目重试。
-- **隐私物理隔离**：`config/local.json` 与 `data/` 默认 `.gitignore`；公开看板同步脚本 [`scripts/sync_live_dashboard.py`](scripts/sync_live_dashboard.py) 带字段白名单与正则脱敏，不泄露账号、分仓 ID 或本机路径。
+1. **聊天确认模式（默认推荐）**：在桌面 AI 里让它先跑今天方案，AI 会把今天买哪只、买多少、为什么全列出来，**等你亲口回复「确认下单」才会调用官方工具提交**，绝不背着你扣钱。
+2. **全自动定时模式（老手省心）**：如果你希望每天收盘前电脑自动跑完、自动下单并推送结果到微信/飞书，看这份保姆级实操文档：**👉 [`docs/AUTO_TRADING_GUIDE.md`](docs/AUTO_TRADING_GUIDE.md)**（里面从爱基金分仓、官方 `ThsFund-Skill` 安装授权、到 macOS / Windows / Linux 定时脚本和常见报错排查全都一步步写清了）。
+
+### 硬性安全底线
+
+- **默认锁死只读**：没手动改 `config/local.json` 的 `live_enabled: true`，绝不会碰任何交易接口。
+- **防重单 + 严禁报错后自动重试**：同一天已有实盘单拒绝重复提交；如果下单超时或网络断了，立刻锁死当日流程并推送告警，必须先人工查单核对，绝不盲目重试导致重复扣款。
+- **隐私不进仓库**：`config/local.json`、`data/`、`logs/` 默认在 `.gitignore` 里；同步公开看板的 [`scripts/sync_live_dashboard.py`](scripts/sync_live_dashboard.py) 和代码同步脚本 [`scripts/sync_from_live.py`](scripts/sync_from_live.py) 都带白名单和敏感信息扫描。
+
+---
+
+## 给懂代码想 Fork 魔改的朋友
 
 <details>
-<summary>查看自动化闭环图与工程目录（纯 Python 标准库，可扩展任意数据源/券商）</summary>
-
-```mermaid
-flowchart LR
-    A["13:55 盘前自检<br/>precheck"] --> B["14:15 增量拉数<br/>SQLite"]
-    B --> C["规则引擎算水位<br/>0~3 只决策"]
-    C --> D{"live_enabled?"}
-    D -- "false (默认)" --> E["dry-run 演练"]
-    D -- "true (手动开启)" --> F["独立分仓下单<br/>防重/禁重试"]
-    F --> G["刷新看板 + 脱敏推 Pages"]
-    G --> H["次日 09:00 T+1 对账"]
-```
+<summary>展开查看目录结构、数据源/券商扩展口、同步校验命令</summary>
 
 ```text
 daily-100-fund/
-├── SKILL.md                        # 跨平台 AI Agent Skill 引导规范
-├── config/                         # pool.json / strategy.json / local.example.json
-├── core/                           # SQLite 存储、数据客户端、纯函数策略、回测、交易适配器、看板构建
-├── workflows/                      # doctor / init / precheck / daily / run / reconcile / render / serve
-├── dashboard/                      # 零构建 8 卡静态 Web 看板（HTML + CSS + JS）
-├── docs/                           # GitHub Pages 实时公开看板 + 截图资源
-├── scripts/sync_live_dashboard.py  # 本机实盘 -> GitHub Pages 自动脱敏同步脚本
-├── ops/                            # macOS launchd / Windows 任务计划 / Linux cron 模板
-└── tests/                          # 单元测试（GitHub Actions Python 3.11/3.12/3.13 验证）
+├── SKILL.md                         # 跨平台桌面 AI 引导规范（WorkBuddy/千问办公/豆包/Claude Code/Cursor/Antigravity）
+├── config/                          # pool.json（9类资产与美股拼盘）/ strategy.json（V2.1参数）/ local.example.json
+├── core/                            # SQLite存储、数据拉取(Fuyao+免费公开源)、策略、美股限额拼盘、回测、交易封装、看板构建
+├── workflows/                       # doctor / init / precheck / run / daily / reconcile / render / serve / cloud_brief
+├── dashboard/                       # 零构建本地静态看板（HTML + CSS + JS）
+├── docs/                            # GitHub Pages 在线看板 + 手机提示词(MOBILE_PROMPT.md) + 全自动指南(AUTO_TRADING_GUIDE.md)
+├── scripts/                         # sync_live_dashboard.py（脱敏同步看板）/ sync_from_live.py（核心代码同步与隐私扫描）
+├── ops/                             # macOS launchd / Windows 任务计划 / Linux cron 定时模板
+└── tests/                           # 全套单元测试（Python 3.9 ~ 3.13 零第三方依赖）
 ```
 
-> 想换成你自己的数据源或券商？只需扩展 `core/data_provider.py` 与 `core/broker_ths.py`，策略、回测和 8 卡看板均可直接复用，欢迎提 PR！
+- **换你自己的基金池/预算**：直接改 `config/pool.json` 和 `config/strategy.json`，跑 `python3 workflows/cli.py init --force-backtest` 立刻出新回测。
+- **接别的数据源或券商**：扩展 `core/data_provider.py` 和 `core/broker_ths.py`，策略、回测、看板全部直接复用。
+- **部署你自己的公开实盘看板**：Fork 后启用 GitHub Pages（源选 `main` 分支 `/docs`），实盘跑完运行 `scripts/sync_live_dashboard.py` 即可自动脱敏发布；公开脱敏 JSON 地址为 `https://<你的用户名>.github.io/daily-100-fund/data/dashboard.json`。
+- **本地全量自检**：
+  ```bash
+  python3 -m unittest discover -s tests -v
+  python3 scripts/sync_from_live.py --check
+  ```
 
 </details>
 
@@ -188,17 +173,17 @@ daily-100-fund/
 
 ## 常见问题
 
-- **为什么实盘刚开始时，收益曲线显示 `--`？**
-  场外基金实行 T+1 确认（今天 14:15 申购，次日确认份额）。完成首笔 T+1 对账后，实盘收益曲线会自动开始绘制，绝不用历史回测数据充数。
 - **不买 API Key、不绑实盘账号也能用吗？**
-  可以。内置免 Key 公开净值源，零配置就能每天跑真实净值、看估值水位表和模拟决策。
-- **适合谁 / 不适合谁？**
-  适合想用纪律管住手、每天小额定投透明记账的人；**不适合**想靠 AI 预测明天涨停或追求稳赚不赔的人。
+  完全可以。自带免费公开净值源，零配置就能拉历史净值、看估值水位表和每天的模拟买/不买方案。
+- **为什么刚开实盘时，实盘收益曲线显示 `--`？**
+  场外基金是 T+1 确认份额（今天买、明天确认）。等第一笔份额确认并跑完次日 `reconcile` 对账后，实盘曲线就会自动画出来，绝不用回测数据冒充。
+- **为什么电脑跑着跑着提示某只美股买不了 100 元？**
+  QDII 美股基金经常单日限购 10 元或 50 元。V2.1 版本内置了美股宽基限额探测，单只限购太低会自动按梯队拆单拼够额度，或者切到备选基金。
+- **这项目适合谁？不适合谁？**
+  适合想用死规矩管住手、每天小额攒基金、把每笔账记清楚的人；**不适合**想靠 AI 预测明天暴涨暴跌或追求稳赚不赔的人。
 
 ---
 
 ## 免责声明
 
-本项目为开源技术工具与个人小额定投实验记录，**不构成任何投资建议、收益承诺或基金推荐**；历史回测不代表未来收益；与同花顺及任何基金公司无官方隶属关系。
-
-如果这个“每天 100 块、代码与实盘全公开”的小实验对你有启发，欢迎点个 **Star** 围观后续实盘走势！
+本项目为个人开源技术工具与小额定投实验记录，**不构成任何投资建议、收益承诺或基金推荐**；历史回测不代表未来表现；与同花顺及任何基金公司无官方隶属关系。基金有风险，投资需谨慎。

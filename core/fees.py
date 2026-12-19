@@ -1,4 +1,4 @@
-"""FIFO holding-age calculation and tiered redemption fee helpers."""
+"""FIFO holding-age calculation (natural/calendar days) and tiered redemption fee helpers."""
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -11,7 +11,7 @@ DEFAULT_REDEEM_TIERS: List[Dict[str, Any]] = [
 
 
 def fee_rate_for_days(age_days: int, tiers: Optional[List[Dict[str, Any]]] = None) -> float:
-    """Return the applicable redemption fee rate for a given holding duration in days."""
+    """Return the applicable redemption fee rate for a given holding duration in natural/calendar days (自然日)."""
     eff_tiers = tiers or DEFAULT_REDEEM_TIERS
     for tier in eff_tiers:
         lo = int(tier.get("min_days") or 0)
@@ -51,6 +51,7 @@ def parse_broker_hold_lots(share_hold_time_list: Optional[List[Dict[str, Any]]])
 
 
 def _lot_age_days(lot: Dict[str, Any], as_of_dt: Optional[datetime]) -> int:
+    """Compute holding age in natural/calendar days (自然日), matching fund-company redemption fee rules."""
     if lot.get("age_days") is not None:
         return int(lot["age_days"])
     buy_date = str(lot.get("buy_date") or "")
@@ -70,9 +71,11 @@ def calc_fifo_redemption(
     as_of_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Simulate or plan a FIFO redemption capped to lots with holding age >= min_hold_days.
+    Simulate or plan a FIFO redemption capped to lots with holding age >= min_hold_days (in calendar/natural days 自然日).
 
-    Lots are consumed oldest-first to avoid short-term (<7d 1.5%) penalty redemption fees.
+    Lots are consumed oldest-first to avoid short-term (<7 natural days, 1.5%) penalty redemption fees.
+    Note: strategy rebalance cooldowns (`rebalance_cooldown_days`) use trading days (交易日), whereas
+    redemption fee holding age here always uses natural/calendar days (自然日).
     """
     if nav <= 0 or target_amount <= 0 or not lots:
         return {

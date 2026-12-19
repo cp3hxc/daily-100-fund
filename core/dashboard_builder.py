@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from core.config import DATA_DIR, primary_funds
 from core.store import Store
 from core.strategy import _valuation_label, compute_fund_metrics
+from core.us_quota import compact_basket_fund_name, format_basket_summary
 
 SHORT_FUND_NAMES = {
     "460300": "华泰柏瑞沪深300",
@@ -17,9 +18,17 @@ SHORT_FUND_NAMES = {
     "011614": "工银瑞信科创50",
     "012643": "招商中证红利",
     "050025": "博时标普500",
-    "519981": "长信标普100",
-    "096001": "大成标普500等权",
     "017641": "摩根标普500",
+    "007721": "天弘标普500",
+    "018064": "华夏标普500",
+    "161125": "易方达标普500",
+    "016452": "南方纳指100",
+    "160213": "国泰纳指100",
+    "012752": "建信纳指100",
+    "270042": "广发纳指100",
+    "000834": "大成纳指100",
+    "096001": "大成标普500等权",
+    "519981": "长信标普100等权",
     "002610": "博时黄金",
     "003376": "广发国开债",
     "070009": "嘉实超短债",
@@ -68,7 +77,20 @@ def _reconcile_current_pool_board(
     existing_codes = [str(r.get("code") or "") for r in existing_board]
 
     if existing_board and existing_codes == active_codes:
-        return existing_board
+        # Ensure track_name stays aligned with active pool.json (e.g. sp500 -> 美股宽基)
+        by_code_track = {str(f["code"]): (f.get("track_id", ""), f.get("track_name", "")) for f in funds}
+        synced: List[Dict[str, Any]] = []
+        for r in existing_board:
+            row = dict(r)
+            c = str(row.get("code") or "")
+            if c in by_code_track:
+                tid, tname = by_code_track[c]
+                if tid:
+                    row["track_id"] = tid
+                if tname:
+                    row["track_name"] = tname
+            synced.append(row)
+        return synced
 
     old_by_code = {str(r.get("code") or ""): r for r in existing_board if r.get("code")}
     buys_by_code: Dict[str, Dict[str, Any]] = {}
@@ -163,6 +185,7 @@ def _reconcile_current_pool_board(
                 "thscode": thscode,
                 "code": code,
                 "name": f["name"],
+                "track_id": f.get("track_id", ""),
                 "track_name": f["track_name"],
                 "asset_class": f["asset_class"],
                 "nav": m.get("nav"),
@@ -175,6 +198,8 @@ def _reconcile_current_pool_board(
                 "today_action": today_action,
                 "buy_amount": buy_amount,
                 "multiplier": multiplier,
+                **({"basket_leg_count": old_row["basket_leg_count"]} if old_row and old_row.get("basket_leg_count") else {}),
+                **({"basket_summary": old_row["basket_summary"]} if old_row and old_row.get("basket_summary") else {}),
             }
         )
     return rebuilt
@@ -188,7 +213,23 @@ def _compute_market_pulse(board: List[Dict[str, Any]], date_str: str) -> Dict[st
     ]
     avg_pe5y = round(sum(eq_pes) / len(eq_pes), 1) if eq_pes else None
     if avg_pe5y is None:
-        temp_label = "等待更新"
+        eq_biases = [
+            float(b["bias60_pct"])
+            for b in board
+            if b.get("asset_class") == "equity" and b.get("bias60_pct") is not None
+        ]
+        if not eq_biases:
+            temp_label = "等待更新"
+        else:
+            avg_bias = sum(eq_biases) / len(eq_biases)
+            if avg_bias < -4.0:
+                temp_label = "偏冷 · 均线低吸（免费净值）"
+            elif avg_bias < -1.0:
+                temp_label = "微凉 · 适合低吸（免费净值）"
+            elif avg_bias < 3.0:
+                temp_label = "适中 · 挑便宜买（免费净值）"
+            else:
+                temp_label = "偏热 · 严防追高（免费净值）"
     elif avg_pe5y < 30.0:
         temp_label = "偏冷 · 机会较多"
     elif avg_pe5y < 50.0:
@@ -215,6 +256,9 @@ def _track_asset_class_map(pool: Dict[str, Any]) -> Dict[str, str]:
         primary = track.get("primary") or {}
         if primary.get("code"):
             mapping[str(primary["code"])] = ac
+        for t in track.get("tiers", []) or []:
+            if t.get("code"):
+                mapping[str(t["code"])] = ac
         for bk in track.get("backups", []) or []:
             if bk.get("code"):
                 mapping[str(bk["code"])] = ac
@@ -228,10 +272,18 @@ INDEX_TRACK_FALLBACK = {
     "110026": "创业板",
     "011614": "科创50",
     "012643": "中证红利",
-    "050025": "标普500",
-    "519981": "标普500",
-    "096001": "标普500",
-    "017641": "标普500",
+    "050025": "美股宽基",
+    "017641": "美股宽基",
+    "007721": "美股宽基",
+    "018064": "美股宽基",
+    "161125": "美股宽基",
+    "016452": "美股宽基",
+    "160213": "美股宽基",
+    "012752": "美股宽基",
+    "270042": "美股宽基",
+    "000834": "美股宽基",
+    "096001": "美股宽基",
+    "519981": "美股宽基",
     "002610": "黄金",
     "003376": "国开债",
     "070009": "超短债",
@@ -249,17 +301,192 @@ def _track_name_map(pool: Dict[str, Any]) -> Dict[str, str]:
         primary = track.get("primary") or {}
         if primary.get("code"):
             mapping[str(primary["code"])] = t_name
+        for t in track.get("tiers", []) or []:
+            if t.get("code"):
+                mapping[str(t["code"])] = t_name
         for bk in track.get("backups", []) or []:
             if bk.get("code"):
                 mapping[str(bk["code"])] = t_name
     return mapping
 
 
+def _track_id_map(pool: Dict[str, Any]) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    for track in pool.get("tracks", []):
+        tid = str(track.get("track_id") or "").strip()
+        if not tid:
+            continue
+        for item in [track.get("primary") or {}, *(track.get("tiers") or []), *(track.get("backups") or [])]:
+            if item.get("code"):
+                mapping[str(item["code"])] = tid
+    return mapping
+
+
+def _tier_meta_map(pool: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    mapping: Dict[str, Dict[str, Any]] = {}
+    for track in pool.get("tracks", []):
+        for t in track.get("tiers", []) or []:
+            c = str(t.get("code") or "").strip()
+            if c:
+                mapping[c] = dict(t)
+    return mapping
+
+
 def _std_track_name(code: str, track_name: str, track_map: Dict[str, str]) -> str:
+    clean_code = str(code or "").split(".")[0].strip()
+    if clean_code in track_map:
+        return track_map[clean_code]
     if track_name and str(track_name).strip():
         return str(track_name).strip()
-    clean_code = str(code or "").split(".")[0].strip()
-    return track_map.get(clean_code, clean_code or "指数")
+    return clean_code or "指数"
+
+
+def _dedupe_preserve_order(items: List[str]) -> List[str]:
+    seen = set()
+    out: List[str] = []
+    for it in items:
+        if it and it not in seen:
+            seen.add(it)
+            out.append(it)
+    return out
+
+
+def _build_holdings_grouped(
+    holdings: List[Dict[str, Any]],
+    in_transit_orders: List[Dict[str, Any]],
+    pool: Dict[str, Any],
+    track_map: Dict[str, str],
+    asset_map: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """Aggregate holdings and in-transit buys by track (merging US basket sub-funds into 1 expandable row)."""
+    tid_map = _track_id_map(pool)
+    tier_map = _tier_meta_map(pool)
+    primary_by_tid = {
+        str(tr.get("track_id") or ""): str((tr.get("primary") or {}).get("code") or "")
+        for tr in pool.get("tracks", [])
+    }
+
+    transit_by_code: Dict[str, Dict[str, Any]] = {}
+    for o in in_transit_orders:
+        c = str(o.get("fund_code") or "").strip()
+        if not c:
+            continue
+        if c not in transit_by_code:
+            transit_by_code[c] = {
+                "code": c,
+                "short_name": o.get("short_name") or _short_fund_name(c, str(o.get("fund_name") or "")),
+                "name": o.get("fund_name") or "",
+                "asset_class": o.get("asset_class") or asset_map.get(c, "equity"),
+                "amount": 0.0,
+            }
+        transit_by_code[c]["amount"] = round(transit_by_code[c]["amount"] + float(o.get("amount") or 0.0), 2)
+
+    child_by_code: Dict[str, Dict[str, Any]] = {}
+    for h in holdings:
+        c = str(h.get("code") or "").strip()
+        if not c:
+            continue
+        mv = round(float(h.get("market_value") or 0.0), 2)
+        t_amt = round(max(float(h.get("in_transit_buy") or 0.0), float((transit_by_code.get(c) or {}).get("amount") or 0.0)), 2)
+        pnl = round(float(h.get("profit") or 0.0), 2)
+        pct = round(float(h.get("profit_pct") or 0.0), 2)
+        t_meta = tier_map.get(c) or {}
+        child_by_code[c] = {
+            "code": c,
+            "short_name": h.get("short_name") or _short_fund_name(c, str(h.get("name") or "")),
+            "name": h.get("name") or "",
+            "track_id": tid_map.get(c, ""),
+            "track_name": _std_track_name(c, str(h.get("track_name") or ""), track_map),
+            "asset_class": h.get("asset_class") or asset_map.get(c, "equity"),
+            "tier": t_meta.get("tier"),
+            "tier_label": t_meta.get("tier_label") or "",
+            "market_value": mv,
+            "in_transit_buy": t_amt,
+            "total_amount": round(mv + t_amt, 2),
+            "profit": pnl,
+            "profit_pct": pct,
+            "confirmed": True,
+        }
+
+    for c, t in transit_by_code.items():
+        if c in child_by_code:
+            continue
+        t_meta = tier_map.get(c) or {}
+        child_by_code[c] = {
+            "code": c,
+            "short_name": t["short_name"],
+            "name": t["name"],
+            "track_id": tid_map.get(c, ""),
+            "track_name": _std_track_name(c, "", track_map),
+            "asset_class": t["asset_class"],
+            "tier": t_meta.get("tier"),
+            "tier_label": t_meta.get("tier_label") or "",
+            "market_value": 0.0,
+            "in_transit_buy": t["amount"],
+            "total_amount": t["amount"],
+            "profit": 0.0,
+            "profit_pct": None,
+            "confirmed": False,
+        }
+
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for ch in child_by_code.values():
+        key = ch["track_id"] or ch["track_name"] or ch["code"]
+        groups.setdefault(key, []).append(ch)
+
+    grouped_out: List[Dict[str, Any]] = []
+    for key, children in groups.items():
+        children.sort(key=lambda x: (-float(x["total_amount"]), int(x.get("tier") or 99), x["code"]))
+        tid = children[0].get("track_id") or ""
+        tname = children[0].get("track_name") or key
+        ac = children[0].get("asset_class") or "equity"
+        sum_mv = round(sum(float(x["market_value"]) for x in children), 2)
+        sum_tr = round(sum(float(x["in_transit_buy"]) for x in children), 2)
+        sum_tot = round(sum_mv + sum_tr, 2)
+        sum_pnl = round(sum(float(x["profit"]) for x in children), 2)
+        confirmed = any(bool(x["confirmed"]) for x in children)
+        sum_cost = round(sum_mv - sum_pnl, 2)
+        if confirmed and sum_cost > 0:
+            agg_pct: Optional[float] = round(sum_pnl / sum_cost * 100.0, 2)
+        elif confirmed:
+            agg_pct = 0.0
+        else:
+            agg_pct = None
+
+        is_basket = (tid == "sp500") or len(children) > 1
+        anchor_code = primary_by_tid.get(tid) or children[0]["code"]
+        compact_parts = []
+        for ch in children:
+            amt_v = float(ch["total_amount"])
+            amt_s = f"{int(round(amt_v))}" if abs(amt_v - round(amt_v)) < 0.05 else f"{amt_v:.2f}"
+            c_name = compact_basket_fund_name(ch["short_name"]) or ch["short_name"]
+            c_code = str(ch.get("code") or "").split(".")[0].strip()
+            label = f"{c_name}({c_code})" if (c_code and c_code not in c_name) else c_name
+            compact_parts.append(f"{label} {amt_s}元")
+        compact_summary = " + ".join(compact_parts) if is_basket else ""
+
+        grouped_out.append(
+            {
+                "track_id": tid,
+                "track_name": tname,
+                "code": anchor_code if is_basket else children[0]["code"],
+                "short_name": f"{tname}（拼盘）" if is_basket else children[0]["short_name"],
+                "asset_class": ac,
+                "market_value": sum_mv,
+                "in_transit_buy": sum_tr,
+                "total_amount": sum_tot,
+                "profit": sum_pnl,
+                "profit_pct": agg_pct,
+                "confirmed": confirmed,
+                "is_basket": is_basket,
+                "child_count": len(children),
+                "compact_summary": compact_summary,
+                "children": children if is_basket else [],
+            }
+        )
+
+    grouped_out.sort(key=lambda x: -float(x["total_amount"]))
+    return grouped_out
 
 
 def _build_calendar_days(
@@ -309,14 +536,37 @@ def _build_calendar_days(
                 action_badge = "观望"
 
             parts: List[str] = []
+            basket_detail = ""
             if buys:
-                names = [_std_track_name(b.get("code", ""), b.get("track_name", ""), track_map) for b in buys]
+                raw_names: List[str] = []
+                for b in buys:
+                    t_label = _std_track_name(b.get("code", ""), b.get("track_name", ""), track_map)
+                    if b.get("track_id") == "sp500" or t_label == "美股宽基":
+                        t_label = "美股宽基（拼盘）"
+                    raw_names.append(t_label)
+                names = _dedupe_preserve_order(raw_names)
                 parts.append(f"买入 {' + '.join(names)}（共 {buy_amount:.0f} 元）")
+                for b in buys:
+                    if b.get("basket_legs"):
+                        basket_detail = format_basket_summary(b["basket_legs"])
+                        break
+                    if b.get("basket_summary"):
+                        basket_detail = str(b["basket_summary"])
+                        break
+            if not basket_detail:
+                for note in (dec.get("quota_fallback_notes") or []):
+                    if note.get("action") == "us_basket_split" and note.get("summary_text"):
+                        basket_detail = str(note["summary_text"])
+                        break
             if sells:
-                s_names = [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in sells]
+                s_names = _dedupe_preserve_order(
+                    [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in sells]
+                )
                 parts.append(f"止盈减仓 {' + '.join(s_names)}")
             if blocked:
-                b_names = [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in blocked]
+                b_names = _dedupe_preserve_order(
+                    [_std_track_name(x.get("code", ""), x.get("track_name", ""), track_map) for x in blocked]
+                )
                 parts.append(f"{'、'.join(b_names)} 盘中急拉防追高跳过")
             if not parts:
                 parts.append("全池不在低估区，0 元管住手观望")
@@ -332,6 +582,7 @@ def _build_calendar_days(
                 "alpha_delta": s.get("alpha_delta") if s else None,
                 "action_badge": action_badge,
                 "action_detail": action_detail,
+                **({"basket_detail": basket_detail} if dec and basket_detail else {}),
                 "buy_count": buy_count,
                 "buy_amount": buy_amount,
                 "blocked_count": blocked_count,
@@ -452,17 +703,47 @@ def _compute_returns_summary(
             baseline = float(prev_pts[-1].get("return_pct") or 0.0) if prev_pts else 0.0
             ytd_pct = round(float(ytd_pts[-1].get("return_pct") or 0.0) - baseline, 2)
 
-    fund_contributions = [
-        {
-            "code": str(h.get("code") or ""),
-            "track_name": str(h.get("track_name") or ""),
-            "short_name": h.get("short_name") or _short_fund_name(str(h.get("code") or ""), str(h.get("name") or "")),
-            "profit": round(float(h.get("profit") or 0.0), 2),
-            "profit_pct": round(float(h.get("profit_pct") or 0.0), 2),
-            "market_value": round(float(h.get("market_value") or 0.0), 2),
-        }
-        for h in sorted(holdings, key=lambda x: float(x.get("profit") or 0.0), reverse=True)
-    ]
+    # Aggregate fund contributions by track so multi-leg US basket funds appear as 1 track row
+    contrib_by_track: Dict[str, Dict[str, Any]] = {}
+    for h in holdings:
+        t_name = str(h.get("track_name") or "").strip() or _short_fund_name(str(h.get("code") or ""), str(h.get("name") or ""))
+        mv_h = float(h.get("market_value") or 0.0)
+        pnl_h = float(h.get("profit") or 0.0)
+        cost_h = mv_h - pnl_h
+        if t_name not in contrib_by_track:
+            contrib_by_track[t_name] = {
+                "code": str(h.get("code") or ""),
+                "track_name": t_name,
+                "short_name": h.get("short_name") or _short_fund_name(str(h.get("code") or ""), str(h.get("name") or "")),
+                "profit": 0.0,
+                "market_value": 0.0,
+                "_cost": 0.0,
+                "_count": 0,
+            }
+        b = contrib_by_track[t_name]
+        b["profit"] += pnl_h
+        b["market_value"] += mv_h
+        b["_cost"] += cost_h
+        b["_count"] += 1
+        if b["_count"] > 1:
+            b["short_name"] = f"{t_name}（拼盘）"
+
+    fund_contributions = []
+    for b in sorted(contrib_by_track.values(), key=lambda x: x["profit"], reverse=True):
+        c_mv = round(b["market_value"], 2)
+        c_pnl = round(b["profit"], 2)
+        c_cost = b["_cost"]
+        c_pct = round(c_pnl / c_cost * 100.0, 2) if c_cost > 0 else 0.0
+        fund_contributions.append(
+            {
+                "code": b["code"],
+                "track_name": b["track_name"],
+                "short_name": b["short_name"],
+                "profit": c_pnl,
+                "profit_pct": c_pct,
+                "market_value": c_mv,
+            }
+        )
 
     return {
         "has_data": has_data,
@@ -674,15 +955,45 @@ def build_and_write_outputs(
     bt_summary = backtest_data.get("summary") or {}
     bt_series = backtest_data.get("series") or []
 
+    us_quota_monitor = (
+        (latest_decision or {}).get("us_quota_monitor")
+        or store.get_meta("us_quota_monitor")
+        or None
+    )
+
     board = _reconcile_current_pool_board(store, pool, strategy_cfg, latest_decision)
     if latest_decision is not None:
         latest_decision = dict(latest_decision)
+        # Keep us_quota_monitor only once at top-level dashboard payload to avoid duplicating it inside latest_decision
+        latest_decision.pop("us_quota_monitor", None)
+        if isinstance(latest_decision.get("headline"), str):
+            latest_decision["headline"] = latest_decision["headline"].replace("美股宽基(050025)", "美股宽基（拼盘）")
+        if isinstance(latest_decision.get("buys"), list):
+            refreshed_buys: List[Dict[str, Any]] = []
+            basket_summary_by_code: Dict[str, str] = {}
+            for b in latest_decision["buys"]:
+                b_copy = dict(b)
+                if isinstance(b_copy.get("basket_legs"), list) and b_copy["basket_legs"]:
+                    new_sum = format_basket_summary(b_copy["basket_legs"])
+                    b_copy["basket_summary"] = new_sum
+                    b_code = str(b_copy.get("code") or "").split(".")[0]
+                    if b_code:
+                        basket_summary_by_code[b_code] = new_sum
+                refreshed_buys.append(b_copy)
+            latest_decision["buys"] = refreshed_buys
+            if basket_summary_by_code:
+                for row in board:
+                    r_code = str(row.get("code") or "").split(".")[0]
+                    if r_code in basket_summary_by_code:
+                        row["basket_summary"] = basket_summary_by_code[r_code]
         latest_decision["board"] = board
     market_pulse = _compute_market_pulse(board, (latest_decision or {}).get("trade_date") or today_str)
     returns_summary = _compute_returns_summary(live_curve, holdings, total_profit, live_ret_pct)
     returns_summary["calendar_days"] = _build_calendar_days(
         returns_summary.get("all_daily_series") or [], decisions, track_map
     )
+
+    holdings_grouped = _build_holdings_grouped(holdings, in_transit_orders, pool, track_map, asset_map)
 
     generated_at = datetime.now().isoformat(timespec="seconds")
     risk_summary = {
@@ -696,13 +1007,14 @@ def build_and_write_outputs(
     payload = {
         "generated_at": generated_at,
         "mode": mode,
-        "strategy_version": str(strategy_cfg.get("version", "2.0")),
+        "strategy_version": str(strategy_cfg.get("version", "2.1")),
         "pool_count": len(funds),
         "rules_summary": strategy_cfg.get("plain_summary", ""),
         "unit_amount": strategy_cfg.get("unit_amount", 100.0),
         "max_daily_funds": strategy_cfg.get("max_daily_funds", 3),
         "max_daily_budget": strategy_cfg.get("max_daily_budget", 300.0),
         "market_pulse": market_pulse,
+        "us_quota_monitor": us_quota_monitor,
         "allocation": allocation,
         "discipline": discipline,
         "risk_summary": risk_summary,
@@ -729,6 +1041,7 @@ def build_and_write_outputs(
             "series": bt_series,
         },
         "holdings": holdings,
+        "holdings_grouped": holdings_grouped,
         "recent_orders": [
             {
                 "trade_date": o["trade_date"],
@@ -790,6 +1103,8 @@ def build_and_write_outputs(
             "rebalance_buys": latest_decision["rebalance_buys"],
             "sells": latest_decision["sells"],
             "board": latest_decision["board"],
+            "us_quota_monitor": us_quota_monitor,
+            "holdings_grouped": holdings_grouped,
             "kpis": payload["kpis"],
             "backtest_summary": bt_summary,
         }

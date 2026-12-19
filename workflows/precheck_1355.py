@@ -4,16 +4,18 @@ from datetime import date
 from typing import Any, Dict
 
 from core.broker_ths import BrokerError, check_health
-from core.config import DATA_DIR, load_local, load_pool
+from core.config import DATA_DIR, load_local, load_pool, load_strategy
 from core.data_provider import create_data_client
 from core.notifier import send_wechat_notice
 from core.store import Store
+from core.us_quota import probe_us_quota_pool
 
 
 def run_precheck(target_date: str = "") -> Dict[str, Any]:
     d_str = target_date or date.today().strftime("%Y-%m-%d")
     local = load_local()
     pool = load_pool()
+    strategy_cfg = load_strategy()
     sample_code = pool["benchmark_primary"]["code"]
 
     report: Dict[str, Any] = {
@@ -59,6 +61,18 @@ def run_precheck(target_date: str = "") -> Dict[str, Any]:
                 )
     except BrokerError as exc:
         report["issues"].append(f"爱基金检查失败: {exc}")
+
+    try:
+        qm = probe_us_quota_pool(
+            pool,
+            sleep_sec=float(strategy_cfg.get("us_quota_probe_interval_sec", 0.25)),
+            cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+        )
+        report["us_quota_monitor"] = qm
+        with Store(DATA_DIR / "fund230.db") as store:
+            store.set_meta("us_quota_monitor", qm)
+    except Exception as exc:
+        report["notes"].append(f"美股额度盘前探测异常: {exc}")
 
     if report["issues"] and report["is_trading_day"]:
         msg = "\n".join(f"- {it}" for it in report["issues"])

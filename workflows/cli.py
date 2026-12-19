@@ -6,9 +6,11 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import socketserver
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -56,6 +58,13 @@ def cmd_init(force_backtest: bool = False) -> None:
     )
 
 
+def _find_free_port(start_port: int, max_tries: int = 10) -> int:
+    for p in range(start_port, start_port + max_tries):
+        if not _is_port_open(p):
+            return p
+    return start_port
+
+
 def cmd_serve(port: int, demo: bool = False) -> None:
     live_json = DATA_DIR / "dashboard.json"
     demo_json = PROJECT_ROOT / "demo" / "dashboard.demo.json"
@@ -73,11 +82,29 @@ def cmd_serve(port: int, demo: bool = False) -> None:
     class ReusableTCPServer(socketserver.TCPServer):
         allow_reuse_address = True
 
-    with ReusableTCPServer(("127.0.0.1", port), DashboardHandler) as httpd:
+    httpd = None
+    bound_port = port
+    last_err = None
+    for candidate in range(port, port + 11):
+        try:
+            httpd = ReusableTCPServer(("127.0.0.1", candidate), DashboardHandler)
+            bound_port = candidate
+            break
+        except OSError as exc:
+            last_err = exc
+            continue
+
+    if httpd is None:
+        print(f"无法启动本地看板：端口 {port}~{port + 10} 均被占用（{last_err}）。请用 --port 指定其他空闲端口。")
+        sys.exit(1)
+
+    with httpd:
         mode_hint = " [DEMO DATA]" if use_demo else ""
-        print(f"Serving daily-100-fund dashboard{mode_hint} at http://127.0.0.1:{port}")
+        if bound_port != port:
+            print(f"端口 {port} 已被其他程序占用，已自动切换至 http://127.0.0.1:{bound_port}", flush=True)
+        print(f"Serving daily-100-fund dashboard{mode_hint} at http://127.0.0.1:{bound_port}", flush=True)
         if use_demo and not demo:
-            print("Tip: data/dashboard.json not found yet, automatically showing built-in demo data.")
+            print("Tip: data/dashboard.json not found yet, automatically showing built-in demo data.", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
@@ -117,7 +144,7 @@ def _is_port_open(port: int) -> bool:
 
 
 def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> None:
-    """One-shot 14:15 daily routine: signal -> live order & verify -> dashboard JSON -> concise handoff summary."""
+    """One-shot pre-close routine: signal -> optional live order & verify -> dashboard JSON -> concise handoff summary."""
     t0 = time.monotonic()
     local = load_local()
     if not dry_run and not bool(local.get("live_enabled", False)):
@@ -139,8 +166,25 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
         notify_writer=False,
     )
     elapsed_sec = round(time.monotonic() - t0, 2)
-    dashboard_online = _is_port_open(port)
-    base_url = f"http://127.0.0.1:{port}"
+    port_occupied = _is_port_open(port)
+    recommended_port = port if not port_occupied else _find_free_port(port + 1)
+    dashboard_online = False
+    base_url = f"http://127.0.0.1:{recommended_port}"
+    if port_occupied:
+        try:
+            import urllib.request
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/data/dashboard.json", timeout=1) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    if isinstance(payload, dict) and payload.get("generated_at") == (
+                        json.loads((DATA_DIR / "dashboard.json").read_text(encoding="utf-8")).get("generated_at")
+                        if (DATA_DIR / "dashboard.json").is_file()
+                        else None
+                    ):
+                        dashboard_online = True
+                        base_url = f"http://127.0.0.1:{port}"
+        except Exception:
+            dashboard_online = False
 
     if res.get("skipped"):
         print(
@@ -175,6 +219,8 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
 
     summary = {
         "trade_date": res.get("trade_date", ""),
+        "eval_data_date": res.get("eval_data_date", ""),
+        **({"non_trading_day_note": res["non_trading_day_note"]} if res.get("non_trading_day_note") else {}),
         "mode": res.get("mode", "dry-run"),
         "elapsed_sec": elapsed_sec,
         "already_executed": bool(res.get("already_executed", False)),
@@ -187,6 +233,7 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
         "dashboard_json": outputs.get("dashboard", ""),
         "dashboard_url": f"{base_url}/",
         "dashboard_online": dashboard_online,
+        "recommended_port": recommended_port,
         "shot_urls": {
             "radar_wechat": f"{base_url}/?shot=card-radar&w=680",
             "radar_xhs": f"{base_url}/?shot=card-radar&w=460",
@@ -208,6 +255,30 @@ def _scheduler_template_for_os(system_name: str) -> str:
     return "ops/crontab.example"
 
 
+def _detect_aijijin_version(aijijin_path: str) -> tuple:
+    """Safely read `aijijin --version` without ever failing offline or leaking tracebacks."""
+    if not aijijin_path:
+        return None, False
+    try:
+        proc = subprocess.run(
+            [aijijin_path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None, False
+        raw = (proc.stdout or proc.stderr or "").strip()
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", raw)
+        if not m:
+            return None, False
+        ver_tuple = tuple(int(x) for x in m.groups())
+        return ".".join(m.groups()), ver_tuple >= (0, 3, 0)
+    except Exception:
+        return None, False
+
+
 def build_doctor_report() -> dict:
     """Fast, offline environment & onboarding check for humans and AI agents."""
     local = load_local()
@@ -220,24 +291,83 @@ def build_doctor_report() -> dict:
 
     fuyao_key, _ = resolve_fuyao_key()
     fuyao_configured = bool(fuyao_key)
-    aijijin_path = shutil.which("aijijin")
+    aijijin_path = shutil.which("aijijin") or ""
+    broker_ver, broker_ver_ok = _detect_aijijin_version(aijijin_path)
     live_enabled = bool(local.get("live_enabled", False))
     port = int(local.get("dashboard_port", 8230))
     py_cmd = "py -3" if system_name.lower() == "windows" else "python3"
+    scheduler_tpl = _scheduler_template_for_os(system_name)
+    port_occupied = _is_port_open(port)
+    dashboard_online = bool(port_occupied and dash_path.is_file())
+    recommended_port = port if not port_occupied else _find_free_port(port + 1)
+
+    if not py_ok:
+        stage = "python_missing"
+        stage_label = "需要先安装 Python 3.9 及以上版本"
+    elif not db_path.is_file():
+        stage = "not_initialized"
+        stage_label = "环境已就绪，先运行 init 拉取免费公开净值并跑历史回测"
+    elif live_enabled and broker_ver_ok:
+        stage = "live_ready"
+        stage_label = "已具备实盘条件（建议先运行 precheck 核对独立分仓与登录状态）"
+    elif fuyao_configured:
+        stage = "full_valuation_ready"
+        stage_label = "已接入近 5 年 PE 估值源，可运行模拟决策或按需配置爱基金实盘"
+    else:
+        stage = "dry_run_ready"
+        stage_label = "已可免费跑模拟演练与本地看板（无需任何账号和 API Key）"
 
     next_steps = []
     if not db_path.is_file():
         next_steps.append(f"{py_cmd} workflows/cli.py init")
-    next_steps.append(f"{py_cmd} workflows/cli.py run --dry-run")
-    if not _is_port_open(port):
-        next_steps.append(f"{py_cmd} workflows/cli.py serve --port {port}")
+    next_steps.append(f"{py_cmd} workflows/cli.py daily --dry-run")
+    if not dashboard_online:
+        serve_port = recommended_port if port_occupied else port
+        next_steps.append(f"{py_cmd} workflows/cli.py serve --port {serve_port}")
+
+    upgrade_menu = [
+        {
+            "id": "valuation_source",
+            "title": "升级更细的 PE 估值源（可选）",
+            "status": "已配置" if fuyao_configured else "当前使用免费公开净值（60日均线判断）",
+            "action": "设置环境变量 FUYAO_API_KEY 后，自动开启近 5 年 PE 分位和盘中涨跌防追高",
+        },
+        {
+            "id": "live_broker",
+            "title": "接入同花顺爱基金实盘（可选）",
+            "status": (
+                f"已安装 aijijin {broker_ver}" + ("（已开启实盘）" if live_enabled else "（当前保持只读模拟）")
+                if (aijijin_path and broker_ver)
+                else (
+                    "免费模拟暂不需要；若后续开实盘，请确认 aijijin >= 0.3.0 与当前 Python 环境一致"
+                    if aijijin_path
+                    else "免费模拟暂不需要；若后续开实盘，需安装官方 ThsFund-Skill（aijijin >= 0.3.0）"
+                )
+            ),
+            "action": "准备爱基金账户和独立分仓，安装官方 Hithink-Tech-Org/ThsFund-Skill (>=0.3.0)，先跑 precheck 验证；聊天模式默认先出方案等你回复确认再下单",
+        },
+        {
+            "id": "auto_schedule",
+            "title": "开启每天自动定时运行（可选）",
+            "status": f"已匹配当前系统模板：{scheduler_tpl}",
+            "action": "详见 docs/AUTO_TRADING_GUIDE.md，配置定时任务与微信/飞书异常提醒",
+        },
+        {
+            "id": "custom_pool",
+            "title": "改成自己的基金池和每天预算（可选）",
+            "status": "默认 9 类资产，基础 100 元/份，单日封顶 300 元",
+            "action": "按需修改 config/pool.json（基金清单）与 config/strategy.json（金额与规则阈值）",
+        },
+    ]
 
     return {
         "ok": py_ok,
-        "python": {"version": py_ver, "ok": py_ok, "recommended_cmd": py_cmd},
+        "stage": stage,
+        "stage_label": stage_label,
+        "python": {"version": py_ver, "ok": py_ok, "recommended_cmd": py_cmd, "executable": sys.executable},
         "platform": {
             "system": system_name,
-            "scheduler_template": _scheduler_template_for_os(system_name),
+            "scheduler_template": scheduler_tpl,
         },
         "config": {
             "local_json_exists": local_cfg_path.is_file(),
@@ -248,14 +378,19 @@ def build_doctor_report() -> dict:
             "fuyao_key_configured": fuyao_configured,
             "active_data_provider": "fuyao_api" if fuyao_configured else "public_nav_fallback (zero-key)",
             "broker_cli_installed": bool(aijijin_path),
+            "broker_cli_version": broker_ver,
+            "broker_cli_version_ok": broker_ver_ok,
         },
         "state": {
             "db_initialized": db_path.is_file(),
             "dashboard_json_exists": dash_path.is_file(),
             "dashboard_port": port,
-            "dashboard_online": _is_port_open(port),
+            "port_occupied": port_occupied,
+            "recommended_port": recommended_port,
+            "dashboard_online": dashboard_online,
         },
         "next_steps": next_steps,
+        "upgrade_menu": upgrade_menu,
     }
 
 
@@ -275,19 +410,19 @@ def main() -> None:
     p_init = sub.add_parser("init", help="Incremental sync + cached 3y backtest + dashboard JSON")
     p_init.add_argument("--force-backtest", action="store_true", help="Force recompute historical backtest")
 
-    sub.add_parser("precheck", help="13:55 pre-market health check")
+    sub.add_parser("precheck", help="Pre-close health check (trading day, data source, subaccount, US quota)")
 
-    p_run = sub.add_parser("run", help="14:15 decision, optional live execution, and dashboard refresh")
+    p_run = sub.add_parser("run", help="Generate daily decision, optional live execution, and refresh dashboard")
     p_run.add_argument("--dry-run", action="store_true", help="Do not submit real orders")
     p_run.add_argument("--force", action="store_true", help="Run even on non-trading days")
     p_run.add_argument("--notify-writer", action="store_true", help="Trigger writer conversation handoff")
 
-    p_daily = sub.add_parser("daily", help="Fast 14:15 daily routine returning concise handoff_summary")
+    p_daily = sub.add_parser("daily", help="Fast daily routine returning concise handoff_summary")
     p_daily.add_argument("--dry-run", action="store_true", help="Do not submit real orders")
     p_daily.add_argument("--force", action="store_true", help="Run even on non-trading days")
     p_daily.add_argument("--port", type=int, default=int(load_local().get("dashboard_port", 8230)))
 
-    sub.add_parser("reconcile", help="09:00 T+1 holdings & benchmark reconciliation")
+    sub.add_parser("reconcile", help="Next-morning T+1 holdings & benchmark reconciliation")
     sub.add_parser("render", help="Rebuild dashboard JSON from cached SQLite state (offline)")
 
     p_serve = sub.add_parser("serve", help="Start local dashboard web server")

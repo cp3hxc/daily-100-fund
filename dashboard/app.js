@@ -316,7 +316,7 @@
         </div>
         <h1 class="poster-headline">等待今日 14:15 发车信号</h1>
         <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>个人小额实盘记录 · 不构成投资建议</span>
         </div>
       `;
@@ -358,7 +358,8 @@
           const basketLegs = Array.isArray(it.basket_legs) ? it.basket_legs : [];
           const basketSummary = String(it.basket_summary || "").trim();
           const baseName = indexTrackName(it.code, bInfo.track_name || it.track_name, shortName(it.code, it.name, it.short_name));
-          const sName = (!isSell && basketLegs.length > 1) ? `${baseName}（拼盘）` : baseName;
+          const isUsBasket = it.track_id === "sp500" || bInfo.track_id === "sp500" || baseName === "美股宽基" || basketLegs.length > 1;
+          const sName = (!isSell && isUsBasket && !baseName.includes("拼盘")) ? `${baseName}（拼盘）` : baseName;
           const tag = posterPlainTag(it, bInfo);
           const amtNum = Number(isSell ? it.sell_amount : it.amount || 100);
           const isReload = isSell && (it.sell_kind === "piggybank_reload" || it.asset_class === "short_bond");
@@ -378,7 +379,13 @@
           if (!isSell && (basketSummary || basketLegs.length > 0)) {
             const detailTxt =
               basketSummary ||
-              basketLegs.map((lg) => `${lg.short_name || shortName(lg.code, lg.name)} ${Number(lg.amount || 0).toFixed(0)}元`).join(" + ");
+              basketLegs
+                .map((lg) => {
+                  const lgCode = String(lg.code || "").split(".")[0];
+                  const lgName = lg.short_name || shortName(lgCode, lg.name);
+                  return `${lgName}${lgCode ? `(${lgCode})` : ""} ${Number(lg.amount || 0).toFixed(0)}元`;
+                })
+                .join(" + ");
             basketDetailHtml = `
               <div class="poster-basket-detail">
                 <span class="basket-detail-label">明细</span>
@@ -407,7 +414,13 @@
 
     let blockedNoteHtml = "";
     if (blocked.length > 0) {
-      const names = blocked.map((b) => indexTrackName(b.code, b.track_name, "")).filter(Boolean).join("、");
+      const names = blocked
+        .map((b) => {
+          const tn = indexTrackName(b.code, b.track_name, "");
+          return (b.track_id === "sp500" || tn === "美股宽基") ? "美股宽基（拼盘）" : tn;
+        })
+        .filter(Boolean)
+        .join("、");
       blockedNoteHtml = `
         <div class="poster-blocked-note">
           <span>另有 ${blocked.length} 只（${esc(names || "低估宽基")}）盘中急拉 &gt;2% 已跳过</span>
@@ -467,7 +480,7 @@
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
@@ -576,7 +589,7 @@
       </div>
 
       <div class="card-watermark" style="margin-top:auto;">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>纪律执行统计 · T+1 对账同步</span>
       </div>
     `;
@@ -614,7 +627,7 @@
       dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
       ticksHtml = `
         <span class="thermo-tick" style="left:30%" title="-4% 美股深度低估 (1.5x)"></span>
-        <span class="thermo-tick" style="left:50%" title="0% 标普60日均线低估起买"></span>
+        <span class="thermo-tick" style="left:50%" title="0% 美股宽基60日均线低估起买"></span>
         <span class="thermo-tick" style="left:90%" title="+8% 美股偏贵止盈线"></span>
       `;
     } else if (!isDefensive) {
@@ -687,11 +700,14 @@
       ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
       : "";
 
+    const isUsTrack = row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500";
+    const radarTrackName = isUsTrack ? "美股宽基（拼盘）" : row.track_name;
+
     return `
       <div class="radar-row ${rowCls}">
         <div class="radar-left">
           <div class="radar-left-top">
-            <span class="radar-name">${esc(row.track_name)}</span>
+            <span class="radar-name">${esc(radarTrackName)}</span>
             <span class="radar-tag ${st.cls}">${esc(st.text)}</span>
             ${jumpHtml}
           </div>
@@ -798,7 +814,7 @@
       ${quotaStripHtml}
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>个人实盘记录 · 非投资建议</span>
       </div>
     `;
@@ -967,8 +983,6 @@
       `;
     }
 
-    const activePnlDays = winDays + lossDays;
-    const winRateTxt = activePnlDays > 0 ? `${((winDays / activePnlDays) * 100).toFixed(1)}%` : "--";
     const monthValTxt =
       pnlCount === 0
         ? "没收益"
@@ -1005,12 +1019,11 @@
 
       <div class="cal-summary-strip num">
         <span>本月 <strong class="${monthValCls}">${monthValTxt}</strong></span>
-        <span>胜率 <strong>${winRateTxt}</strong>（${winDays}红/${lossDays}绿）</span>
         <span>发车 <strong>${buyDays}</strong>天 · 观望 <strong>${skipDays}</strong>天</span>
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘 · 盈亏发车日历</span>
+        <span class="wm-brand">看到提醒我今天攒100 · 盈亏发车日历</span>
         <span>${state.calMetric === "pct" ? "日收益率% 口径" : "日盈亏额(元) 口径"} · 仅指数口径</span>
       </div>
     `;
@@ -1098,7 +1111,6 @@
       { label: "近 20 日", val: periods.last_20d_pct },
       { label: "成立以来", val: periods.since_inception_pct },
       { label: "最大回撤", val: hasData && liveCurve.length >= 2 ? rs.max_drawdown_pct : null, neutral: true },
-      { label: "日胜率", val: rs.win_rate_pct, suffix: "%", unsigned: true },
     ];
 
     const contribs = rs.fund_contributions || [];
@@ -1173,7 +1185,7 @@
         <div class="ret-chart-wrap">
           <svg id="liveCurveSvg" viewBox="0 0 560 185" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
-        <div class="period-strip period-strip-5">
+        <div class="period-strip period-strip-4">
           ${periodCells
             .map((cell) => {
               const hasV = cell.val !== null && cell.val !== undefined;
@@ -1212,7 +1224,7 @@
       </div>
 
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘 · 实盘投资收益</span>
+        <span class="wm-brand">看到提醒我今天攒100 · 实盘投资收益</span>
         <span>仅统计真实持仓与净值，严禁混入回测数据</span>
       </div>
     `;
@@ -1340,7 +1352,7 @@
     const poolCnt = Number(s.pool_count || data.pool_count || 9);
     const piggyDays = Number(s.piggybank_days || 0);
     const xirrVal = s.strategy_xirr_pct != null ? Number(s.strategy_xirr_pct) : null;
-    const footLeft = `两点半不看盘 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
+    const footLeft = `看到提醒我今天攒100 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
 
     box.innerHTML = `
       <div class="card-header">
@@ -1618,11 +1630,11 @@
           const titleHtml = item.isBasket
             ? state.shotMode
               ? `<span>${esc(item.trackName)}（拼盘 ${item.children.length}只）</span>`
-              : `<button type="button" class="holding-basket-toggle" data-holding-toggle="${esc(item.key)}">${esc(item.trackName)} <span class="basket-arrow">${isExpanded ? "▾" : "▸"}</span> <span class="basket-cnt">(${item.children.length}只)</span></button>`
+              : `<button type="button" class="holding-basket-toggle" data-holding-toggle="${esc(item.key)}">${esc(item.trackName)}（拼盘） <span class="basket-arrow">${isExpanded ? "▾" : "▸"}</span> <span class="basket-cnt">(${item.children.length}只)</span></button>`
             : `<span>${esc(item.trackName)}</span>`;
 
           const fundLineHtml = item.isBasket
-            ? `<div class="holding-basket-compact muted num">在持：${esc(item.compactSummary || item.children.map((ch) => `${ch.short_name} ${Number(ch.total_amount || 0).toFixed(0)}元`).join(" + "))}</div>`
+            ? `<div class="holding-basket-compact muted num">在持：${esc(item.compactSummary || item.children.map((ch) => `${ch.short_name}${ch.code ? `(${ch.code})` : ""} ${Number(ch.total_amount || 0).toFixed(0)}元`).join(" + "))}</div>`
             : `<div class="data-row-fund muted num" style="font-size:11.5px;margin-top:2px;">${esc(item.fundLabel)} · ${esc(item.code)}</div>`;
 
           let childrenHtml = "";
@@ -1690,7 +1702,7 @@
         ${summaryHtml}
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
-          <span class="wm-brand">每日实盘账本</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>合计持仓 ${fmtMoney(totalAssetsDisp)} · 实盘持仓记录，不构成投资建议</span>
         </div>
       `;
@@ -1718,7 +1730,7 @@
         <span>开启实盘并在 T+1 确认份额后，这里将展示各方向持仓金额、占比与累计盈亏明细。</span>
       </div>
       <div class="card-watermark">
-        <span class="wm-brand">每日实盘账本</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>演练模式不写入模拟持仓</span>
       </div>
     `;
@@ -1766,7 +1778,7 @@
         </div>
         <div class="data-list">${rowsHtml}</div>
         <div class="card-watermark">
-          <span class="wm-brand">两点半不看盘</span>
+          <span class="wm-brand">看到提醒我今天攒100</span>
           <span>最近 ${Math.min(12, orders.length)} 笔实盘记录</span>
         </div>
       `;
@@ -1786,7 +1798,7 @@
         <span>开启实盘后，每日 14:15 自动委托的申购/调仓单与 T+1 确认状态会同步记录在此。</span>
       </div>
       <div class="card-watermark">
-        <span class="wm-brand">两点半不看盘</span>
+        <span class="wm-brand">看到提醒我今天攒100</span>
         <span>严禁演练记录混入实盘账本</span>
       </div>
     `;

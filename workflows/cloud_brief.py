@@ -43,10 +43,10 @@ def _format_brief_markdown(res: dict) -> tuple:
 
     if blocked or alerts:
         lines.append("")
-        lines.append("### 14:15 风控提醒")
+        lines.append("### 今日防追高与异动提醒")
         for item in blocked:
             lines.append(
-                f"- 🛡️ **{item.get('track_name', item.get('code', ''))}** 盘中 {item.get('intraday_pct', '')}%，已自动拦截防追高"
+                f"- ✋ **{item.get('track_name', item.get('code', ''))}** 盘中 {item.get('intraday_pct', '')}%，已自动跳过不追高"
             )
         for item in alerts:
             lines.append(

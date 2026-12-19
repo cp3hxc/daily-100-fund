@@ -1,5 +1,5 @@
 {
-  "version": "2.0",
+  "version": "2.1",
   "benchmark_primary": {
     "code": "460300",
     "thscode": "460300.OF",
@@ -230,8 +230,9 @@
     },
     {
       "track_id": "sp500",
-      "track_name": "标普500",
+      "track_name": "美股宽基",
       "asset_class": "equity",
+      "basket_mode": "tiered_us",
       "index_thscode": null,
       "buy_bias_override": 0.0,
       "strong_bias_override": -4.0,
@@ -252,15 +253,247 @@
           {"min_days": 365, "max_days": null, "rate": 0.0}
         ]
       },
-      "backups": [
+      "tiers": [
+        {
+          "code": "017641",
+          "thscode": "017641.OF",
+          "name": "摩根标普500指数(QDII)人民币A",
+          "short_name": "摩根标普500",
+          "tier": 1,
+          "tier_label": "真·标普500",
+          "company": "摩根基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 3,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "050025",
+          "thscode": "050025.OF",
+          "name": "博时标普500ETF联接A",
+          "short_name": "博时标普500",
+          "tier": 1,
+          "tier_label": "真·标普500",
+          "company": "博时基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "007721",
+          "thscode": "007721.OF",
+          "name": "天弘标普500发起(QDII-FOF)A",
+          "short_name": "天弘标普500",
+          "tier": 1,
+          "tier_label": "真·标普500",
+          "company": "天弘基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "018064",
+          "thscode": "018064.OF",
+          "name": "华夏标普500ETF发起式联接(QDII)A",
+          "short_name": "华夏标普500",
+          "tier": 1,
+          "tier_label": "真·标普500",
+          "company": "华夏基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "161125",
+          "thscode": "161125.OF",
+          "name": "易方达标普500指数(QDII-LOF)A",
+          "short_name": "易方达标普500",
+          "tier": 1,
+          "tier_label": "真·标普500",
+          "company": "易方达基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "016452",
+          "thscode": "016452.OF",
+          "name": "南方纳斯达克100指数发起(QDII)A",
+          "short_name": "南方纳指100",
+          "tier": 2,
+          "tier_label": "纳指100",
+          "company": "南方基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "160213",
+          "thscode": "160213.OF",
+          "name": "国泰纳斯达克100指数(QDII)",
+          "short_name": "国泰纳指100",
+          "tier": 2,
+          "tier_label": "纳指100",
+          "company": "国泰基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "012752",
+          "thscode": "012752.OF",
+          "name": "建信纳斯达克100指数(QDII)A",
+          "short_name": "建信纳指100",
+          "tier": 2,
+          "tier_label": "纳指100",
+          "company": "建信基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "270042",
+          "thscode": "270042.OF",
+          "name": "广发纳斯达克100ETF联接(QDII)A",
+          "short_name": "广发纳指100",
+          "tier": 2,
+          "tier_label": "纳指100",
+          "company": "广发基金",
+          "min_buy": 5,
+          "min_add": 5,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "000834",
+          "thscode": "000834.OF",
+          "name": "大成纳斯达克100ETF联接(QDII)A",
+          "short_name": "大成纳指100",
+          "tier": 2,
+          "tier_label": "纳指100",
+          "company": "大成基金",
+          "min_buy": 5,
+          "min_add": 5,
+          "risk_level": 4,
+          "has_pe5y": false,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
+        {
+          "code": "096001",
+          "thscode": "096001.OF",
+          "name": "大成标普500等权重指数(QDII)A人民币",
+          "short_name": "大成标普500等权",
+          "tier": 3,
+          "tier_label": "等权兜底",
+          "company": "大成基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 3,
+          "has_pe5y": false,
+          "mgmt_fee_pct": 1.2,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        },
         {
           "code": "519981",
           "thscode": "519981.OF",
           "name": "长信美国标普100等权重指数(QDII)",
+          "short_name": "长信标普100等权",
+          "tier": 3,
+          "tier_label": "等权兜底",
           "company": "长信基金",
           "min_buy": 1,
           "min_add": 1,
           "risk_level": 5,
+          "has_pe5y": false,
+          "mgmt_fee_pct": 1.3,
+          "redeem_settle_days": 4,
+          "redeem_tiers": [
+            {"min_days": 0, "max_days": 7, "rate": 0.015},
+            {"min_days": 7, "max_days": 365, "rate": 0.005},
+            {"min_days": 365, "max_days": null, "rate": 0.0}
+          ]
+        }
+      ],
+      "backups": [
+        {
+          "code": "017641",
+          "thscode": "017641.OF",
+          "name": "摩根标普500指数(QDII)人民币A",
+          "company": "摩根基金",
+          "min_buy": 10,
+          "min_add": 10,
+          "risk_level": 3,
           "has_pe5y": false
         },
         {
@@ -274,13 +507,13 @@
           "has_pe5y": false
         },
         {
-          "code": "017641",
-          "thscode": "017641.OF",
-          "name": "摩根标普500指数(QDII)人民币A",
-          "company": "摩根基金",
-          "min_buy": 10,
-          "min_add": 10,
-          "risk_level": 3,
+          "code": "519981",
+          "thscode": "519981.OF",
+          "name": "长信美国标普100等权重指数(QDII)",
+          "company": "长信基金",
+          "min_buy": 1,
+          "min_add": 1,
+          "risk_level": 5,
           "has_pe5y": false
         }
       ]

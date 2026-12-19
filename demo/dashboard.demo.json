@@ -115,7 +115,7 @@
       "risk_level": 4
     },
     {
-      "track_name": "标普500",
+      "track_name": "美股宽基",
       "code": "050025",
       "name": "博时标普500ETF联接A",
       "short_name": "博时标普500",
@@ -326,7 +326,7 @@
         "thscode": "050025.OF",
         "code": "050025",
         "name": "博时标普500ETF联接A",
-        "track_name": "标普500",
+        "track_name": "美股宽基",
         "asset_class": "equity",
         "nav": null,
         "pe5y": null,

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.config import primary_funds
+from core.config import load_local, primary_funds
 from core.store import Store
 
 FUYAO_BASE = "https://fuyao.aicubes.cn"
@@ -42,6 +42,12 @@ def resolve_fuyao_key() -> Tuple[str, str]:
                     return v.strip(), f"file:{env_file.name}"
         except OSError:
             pass
+    try:
+        local_val = str(load_local().get("fuyao_api_key") or "").strip()
+        if local_val:
+            return local_val, "file:config/local.json"
+    except Exception:
+        pass
     return "", "missing"
 
 

@@ -9,54 +9,28 @@ from typing import Any, Dict, List, Optional
 from core.benchmark import run_or_load_backtest
 from core.broker_ths import (
     BrokerError,
+    PartialExecutionError,
     check_health,
     fetch_subaccount_holdings,
+    preflight_buy_check,
     preflight_sell_check,
     refresh_pending_order_statuses,
     resolve_buy_orders_with_backups,
     submit_live_buys,
     submit_live_sells,
 )
-from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds
+from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds, track_all_codes, us_basket_track
 from core.dashboard_builder import build_and_write_outputs
 from core.data_provider import create_data_client, sync_incremental
 from core.notifier import send_wechat_notice
 from core.store import Store
 from core.strategy import compute_fund_metrics, evaluate_day
+from core.us_quota import plan_us_basket_sells, probe_us_quota_pool
 
 
 def _notify_writer_conversation(conversation_id: str, report_path: str, trade_date: str, headline: str) -> Dict[str, Any]:
-    """Wake up the dedicated writer conversation via local Antigravity ConversationService if available."""
-    ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
-    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
-    if not ls_addr or not csrf or not conversation_id:
-        return {"triggered": False, "reason": "no ConversationService env or conversation_id"}
-
-    prompt_text = (
-        f"今天（{trade_date}）的实盘决策与看板已刷新，请自动接力准备今日内容与配图：\n"
-        f"- 核心结论：{headline}\n"
-        f"- 结构化日报 JSON：{report_path}\n"
-        f"- 看板地址：http://127.0.0.1:8230（如未启动可运行 python3 workflows/cli.py serve）\n"
-        f"请按你的专栏定位自主规划标题、截图标注与成稿，保持贴近用户的活人感、彻底去 AI 味。"
-    )
-    body = json.dumps({"conversationId": conversation_id, "prompt": [{"text": prompt_text}]}, ensure_ascii=False).encode(
-        "utf-8"
-    )
-    req = urllib.request.Request(
-        f"http://{ls_addr}/product.v1.ConversationService/SendMessage",
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Connect-Protocol-Version": "1",
-            "x-antigravity-csrf-token": csrf,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return {"triggered": True, "status": resp.status}
-    except Exception as exc:
-        return {"triggered": False, "reason": str(exc)}
+    """Optional external notification hook (disabled by default in public OSS edition)."""
+    return {"triggered": False, "reason": "optional hook disabled in OSS"}
 
 
 def run_trade_pipeline(
@@ -95,6 +69,18 @@ def run_trade_pipeline(
             ),
             None,
         )
+
+        # Hard lock: block same-day automatic re-runs if a previous live attempt aborted mid-execution
+        exec_lock = store.get_meta("live_execution_lock") or {}
+        if (
+            not effective_dry_run
+            and exec_lock.get("trade_date") == today_str
+            and exec_lock.get("status") == "PARTIAL_ABORTED"
+        ):
+            raise BrokerError(
+                f"当日实盘已锁死（存在部分执行异常，已成交 {exec_lock.get('completed_count', 0)} 笔）："
+                f"{exec_lock.get('error', '')}；请人工核对同花顺订单并清理 meta_state.live_execution_lock 后再操作"
+            )
 
         # Idempotent guard: prevent duplicate live orders on the same trading day
         if not effective_dry_run and not allow_duplicate and (today_orders or today_live_dec):
@@ -190,7 +176,11 @@ def run_trade_pipeline(
                 live_holdings = h_res.get("holdings") or []
                 store.set_meta("cached_holdings", live_holdings)
                 store.set_meta("cached_holdings_date", today_str)
-            except BrokerError:
+            except (BrokerError, Exception) as exc:
+                if not effective_dry_run:
+                    err_msg = f"实盘持仓查询失败，硬中止当日交易（禁止回退旧缓存下单）：{exc}"
+                    send_wechat_notice(f"【持仓查询异常中止】{today_str}", err_msg, local.get("notifier") or {})
+                    raise BrokerError(err_msg) from exc
                 live_holdings = list(cached_holdings) if cached_holdings is not None else []
 
         if not effective_dry_run:
@@ -205,16 +195,53 @@ def run_trade_pipeline(
             except Exception:
                 pass
 
-        holdings_val = {
-            h["thscode"]: float(h.get("total_amount") or h.get("market_value") or 0.0)
-            for h in live_holdings
-        }
+        holdings_val: Dict[str, float] = {}
+        holdings_by_code: Dict[str, float] = {}
+        us_track = us_basket_track(pool) or {}
+        us_primary_ths = (us_track.get("primary") or {}).get("thscode") or "050025.OF"
+        us_member_codes = set(track_all_codes(us_track)) if us_track else set()
+        for h in live_holdings:
+            amt_h = float(h.get("total_amount") or h.get("market_value") or 0.0)
+            c6 = str(h.get("code") or str(h.get("thscode") or "").split(".")[0]).strip()
+            holdings_by_code[c6] = holdings_by_code.get(c6, 0.0) + amt_h
+            # Merge all US sub-fund holdings into the sp500 anchor thscode so 25% cap & rebalance evaluate combined US weight
+            if c6 in us_member_codes:
+                holdings_val[us_primary_ths] = round(holdings_val.get(us_primary_ths, 0.0) + amt_h, 2)
+            else:
+                holdings_val[h["thscode"]] = round(holdings_val.get(h["thscode"], 0.0) + amt_h, 2)
 
-        # Compute rebalance cooldown days
+        # Probe tiered US equity quotas serially with rate-limiting (>=0.2s) before decision
+        us_quota_monitor: Optional[Dict[str, Any]] = None
+        if us_track and us_track.get("tiers"):
+            try:
+                us_quota_monitor = probe_us_quota_pool(
+                    pool,
+                    sleep_sec=float(strategy_cfg.get("us_quota_probe_interval_sec", 0.25)),
+                    broker_check_fn=(preflight_buy_check if not effective_dry_run else None),
+                    cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                )
+                tiers_count = len(us_track.get("tiers") or [])
+                if not effective_dry_run and tiers_count > 0 and int(us_quota_monitor.get("probe_errors") or 0) >= tiers_count:
+                    raise BrokerError(
+                        f"美股额度探针全部失败（{us_quota_monitor.get('probe_errors')}/{tiers_count}只异常），硬中止当日交易"
+                    )
+                store.set_meta("us_quota_monitor", us_quota_monitor)
+            except Exception as exc:
+                if not effective_dry_run:
+                    err_msg = f"实盘美股额度探针异常，硬中止当日交易（禁止回退旧缓存）：{exc}"
+                    send_wechat_notice(f"【探针异常中止】{today_str}", err_msg, local.get("notifier") or {})
+                    raise BrokerError(err_msg) from exc
+                us_quota_monitor = store.get_meta("us_quota_monitor")
+
+        # Compute rebalance cooldown days (merging any US sub-fund rebalance dates to sp500 anchor)
         last_rebal_map = store.last_rebalance_dates()
         last_gap = {}
         for f in funds:
-            last_d = last_rebal_map.get(f["code"])
+            if f.get("track_id") == "sp500" and us_member_codes:
+                us_dates = [last_rebal_map[c] for c in us_member_codes if c in last_rebal_map and last_rebal_map[c] in ref_dates]
+                last_d = max(us_dates) if us_dates else None
+            else:
+                last_d = last_rebal_map.get(f["code"])
             if last_d and last_d in ref_dates:
                 last_gap[f["thscode"]] = max(0, ref_dates.index(eval_date) - ref_dates.index(last_d))
             else:
@@ -244,20 +271,32 @@ def run_trade_pipeline(
 
         tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in funds}
         settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in funds}
-        min_hold_days = int(strategy_cfg.get("rebalance_min_hold_days", 7))
+        for t_item in (us_track.get("tiers") or []):
+            t_ths = t_item.get("thscode") or f"{t_item['code']}.OF"
+            if t_item.get("redeem_tiers"):
+                tiers_by_code[t_ths] = t_item["redeem_tiers"]
+            settle_days_by_code[t_ths] = int(t_item.get("redeem_settle_days", 4))
+        # Calendar-day FIFO fee protection (natural days) vs. trading-day rebalance cooldown
+        min_hold_calendar_days = int(
+            strategy_cfg.get("rebalance_min_hold_calendar_days", strategy_cfg.get("rebalance_min_hold_days", 7))
+        )
         min_sell_amt = float(strategy_cfg.get("rebalance_min_sell_amount", 100.0))
         min_reb_val = float(strategy_cfg.get("rebalance_min_holding_val", 1000.0))
         trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
-        cooldown_days = int(strategy_cfg.get("rebalance_cooldown_days", 15))
+        cooldown_trading_days = int(
+            strategy_cfg.get("rebalance_cooldown_trading_days", strategy_cfg.get("rebalance_cooldown_days", 15))
+        )
         gold_rebal = bool(strategy_cfg.get("enable_gold_rebalance", False))
         piggy_reload = bool(strategy_cfg.get("enable_piggybank_reload", False))
         piggy_min_val = float(strategy_cfg.get("piggybank_reload_min_val", 200.0))
-        piggy_cool = int(strategy_cfg.get("piggybank_reload_cooldown_days", 5))
+        piggy_cool_trading_days = int(strategy_cfg.get("piggybank_reload_cooldown_days", 5))
         piggy_ratio = float(strategy_cfg.get("piggybank_reload_ratio", 0.25))
 
         fallback_lots = store.confirmed_buy_lots_by_code(navs)
         eligible_sell_val: Dict[str, float] = {}
         expected_sell_fee_rates: Dict[str, float] = {}
+        us_sub_eligible: Dict[str, float] = {}
+        us_sub_fee_rates: Dict[str, float] = {}
         for f in funds:
             cls = f["asset_class"]
             c = f["thscode"]
@@ -265,22 +304,53 @@ def run_trade_pipeline(
             if not subaccount_id:
                 continue
             if cls == "equity" or (cls == "gold" and gold_rebal):
-                if val < min_reb_val or last_gap.get(c, 999) < cooldown_days:
+                if val < min_reb_val or last_gap.get(c, 999) < cooldown_trading_days:
                     continue
                 target_sell = round(val * trim_ratio, 2)
             elif cls == "short_bond" and piggy_reload:
-                if val < piggy_min_val or last_gap.get(c, 999) < piggy_cool:
+                if val < piggy_min_val or last_gap.get(c, 999) < piggy_cool_trading_days:
                     continue
                 target_sell = round(val * piggy_ratio, 2)
             else:
                 continue
+
+            if f.get("track_id") == "sp500" and us_member_codes:
+                us_total_elig = 0.0
+                weighted_fee_num = 0.0
+                for sub_c in us_member_codes:
+                    sub_val = holdings_by_code.get(sub_c, 0.0)
+                    if sub_val <= 0:
+                        continue
+                    sub_ths = f"{sub_c}.OF"
+                    try:
+                        pf_sub = preflight_sell_check(
+                            fund_code=sub_c,
+                            target_amount=min(sub_val, target_sell),
+                            subaccount_id=subaccount_id,
+                            redeem_tiers=tiers_by_code.get(sub_ths),
+                            min_hold_days=min_hold_calendar_days,
+                            min_sell_amount=1.0,
+                            fallback_lots=fallback_lots.get(sub_ths),
+                            as_of_date=today_str,
+                        )
+                        us_sub_eligible[sub_c] = pf_sub["eligible_value"]
+                        us_sub_fee_rates[sub_c] = pf_sub["est_fee_rate"]
+                        us_total_elig += pf_sub["eligible_value"]
+                        weighted_fee_num += pf_sub["eligible_value"] * pf_sub["est_fee_rate"]
+                    except BrokerError:
+                        pass
+                if us_sub_eligible:
+                    eligible_sell_val[c] = round(us_total_elig, 2)
+                    expected_sell_fee_rates[c] = round(weighted_fee_num / us_total_elig, 4) if us_total_elig > 0 else 0.0
+                continue
+
             try:
                 pf_sell = preflight_sell_check(
                     fund_code=f["code"],
                     target_amount=target_sell,
                     subaccount_id=subaccount_id,
                     redeem_tiers=tiers_by_code.get(c),
-                    min_hold_days=min_hold_days,
+                    min_hold_days=min_hold_calendar_days,
                     min_sell_amount=min_sell_amt,
                     fallback_lots=fallback_lots.get(c),
                     as_of_date=today_str,
@@ -306,74 +376,172 @@ def run_trade_pipeline(
             cfg=strategy_cfg,
             eligible_sell_value=eligible_sell_val or None,
             expected_sell_fee_rates=expected_sell_fee_rates or None,
+            us_quota_monitor=us_quota_monitor,
         )
         decision["eval_data_date"] = eval_date
 
-        # Execute or dry-run orders (sells first, then buys; aborts entire day on ANY error)
+        # Execute or dry-run orders (sells first, then buys; persist each real leg immediately to SQLite)
         order_results: List[Dict[str, Any]] = []
         sell_results: List[Dict[str, Any]] = []
+        submitted_sells_count = 0
+        submitted_buys_count = 0
+
+        def _update_persisted_status(res_item: Dict[str, Any]) -> None:
+            oid = str(res_item.get("order_id") or "").strip()
+            if oid and res_item.get("status"):
+                store.update_order_status(oid, str(res_item["status"]))
+
         if decision["sells"]:
+            expanded_sells: List[Dict[str, Any]] = []
+            for s_item in decision["sells"]:
+                if s_item.get("track_id") == "sp500" and us_track.get("tiers"):
+                    us_s_legs, us_s_blocked = plan_us_basket_sells(
+                        target_sell_amount=float(s_item["sell_amount"]),
+                        holdings_by_code=holdings_by_code,
+                        pool=pool,
+                        eligible_sell_by_code=us_sub_eligible or None,
+                        fee_rates_by_code=us_sub_fee_rates or None,
+                        min_sell_amount=min_sell_amt,
+                    )
+                    if us_s_legs:
+                        s_item["basket_sell_legs"] = us_s_legs
+                        expanded_sells.extend(us_s_legs)
+                    if us_s_blocked:
+                        decision.setdefault("blocked_sells", []).extend(us_s_blocked)
+                else:
+                    expanded_sells.append(s_item)
+
+            def _persist_sell_immediately(res_item: Dict[str, Any]) -> None:
+                nonlocal submitted_sells_count
+                if res_item.get("order_id"):
+                    store.record_order(
+                        trade_date=today_str,
+                        fund_code=res_item["fund_code"],
+                        fund_name=res_item["fund_name"],
+                        side="SELL",
+                        amount=res_item["amount"],
+                        status=res_item["status"],
+                        order_id=res_item.get("order_id", ""),
+                        raw_obj=res_item,
+                    )
+                    submitted_sells_count += 1
+
             try:
                 sell_results = submit_live_sells(
-                    decision["sells"],
+                    expanded_sells,
                     subaccount_id=subaccount_id,
                     dry_run=effective_dry_run,
                     redeem_tiers_by_code=tiers_by_code,
-                    min_hold_days=min_hold_days,
-                    min_sell_amount=min_sell_amt,
+                    min_hold_days=min_hold_calendar_days,
+                    min_sell_amount=1.0 if any(x.get("track_id") == "sp500" for x in expanded_sells) else min_sell_amt,
                     fallback_lots_by_code=fallback_lots,
                     as_of_date=today_str,
+                    on_order_submitted=(None if effective_dry_run else _persist_sell_immediately),
+                    on_order_status_updated=(None if effective_dry_run else _update_persisted_status),
                 )
-                for res in sell_results:
-                    if not effective_dry_run and res.get("order_id"):
-                        store.record_order(
-                            trade_date=today_str,
-                            fund_code=res["fund_code"],
-                            fund_name=res["fund_name"],
-                            side="SELL",
-                            amount=res["amount"],
-                            status=res["status"],
-                            order_id=res.get("order_id", ""),
-                            raw_obj=res,
-                        )
-            except BrokerError as exc:
-                err_msg = f"当日赎回校验/提交中止：{exc}"
-                send_wechat_notice(f"【赎回异常中止】{today_str}", err_msg, local.get("notifier") or {})
+            except Exception as exc:
+                is_partial = isinstance(exc, PartialExecutionError) or submitted_sells_count > 0
+                if not effective_dry_run and is_partial:
+                    store.set_meta(
+                        "live_execution_lock",
+                        {
+                            "trade_date": today_str,
+                            "status": "PARTIAL_ABORTED",
+                            "side": "SELL",
+                            "completed_count": submitted_sells_count,
+                            "error": str(exc),
+                            "locked_at": datetime.now().isoformat(timespec="seconds"),
+                        },
+                    )
+                    err_msg = f"当日赎回部分执行异常（已成交 {submitted_sells_count} 笔并已落盘，已锁死当日自动重跑）：{exc}"
+                    send_wechat_notice(f"【赎回部分执行锁死】{today_str}", err_msg, local.get("notifier") or {})
+                else:
+                    err_msg = f"当日赎回校验/提交中止：{exc}"
+                    send_wechat_notice(f"【赎回异常中止】{today_str}", err_msg, local.get("notifier") or {})
                 raise
 
         all_buys = decision["buys"] + decision["rebalance_buys"]
         quota_fallback_notes: List[Dict[str, Any]] = []
         if all_buys:
+            def _persist_buy_immediately(res_item: Dict[str, Any]) -> None:
+                nonlocal submitted_buys_count
+                store.record_order(
+                    trade_date=today_str,
+                    fund_code=res_item["fund_code"],
+                    fund_name=res_item["fund_name"],
+                    side="BUY",
+                    amount=res_item["amount"],
+                    status=res_item["status"],
+                    order_id=res_item.get("order_id", ""),
+                    raw_obj=res_item,
+                )
+                submitted_buys_count += 1
+
             try:
-                try:
-                    resolved_buys, quota_fallback_notes = resolve_buy_orders_with_backups(
-                        all_buys,
-                        pool=pool,
-                        unit_amount=float(strategy_cfg.get("unit_amount", 100.0)),
-                    )
-                except BrokerError:
-                    if effective_dry_run:
-                        resolved_buys, quota_fallback_notes = all_buys, []
-                    else:
-                        raise
+                resolved_buys, quota_fallback_notes = resolve_buy_orders_with_backups(
+                    all_buys,
+                    pool=pool,
+                    unit_amount=float(strategy_cfg.get("unit_amount", 100.0)),
+                    preflight_fn=((lambda _c, _a: {"ok": True, "dry_run": True}) if effective_dry_run else None),
+                    us_quota_monitor=us_quota_monitor,
+                    cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                )
                 if quota_fallback_notes:
                     decision["quota_fallback_notes"] = quota_fallback_notes
-                order_results = submit_live_buys(resolved_buys, subaccount_id=subaccount_id, dry_run=effective_dry_run)
-                for res in order_results:
-                    if not effective_dry_run:
-                        store.record_order(
-                            trade_date=today_str,
-                            fund_code=res["fund_code"],
-                            fund_name=res["fund_name"],
-                            side="BUY",
-                            amount=res["amount"],
-                            status=res["status"],
-                            order_id=res.get("order_id", ""),
-                            raw_obj=res,
-                        )
-            except BrokerError as exc:
-                err_msg = f"当日下单校验/提交中止：{exc}"
-                send_wechat_notice(f"【下单异常中止】{today_str}", err_msg, local.get("notifier") or {})
+                    # Attach transparent US basket breakdown back onto decision buys & board row
+                    for note in quota_fallback_notes:
+                        if note.get("action") == "us_basket_split":
+                            legs = note.get("legs") or []
+                            actual_amt = round(float(note.get("actual_amount") or 0.0), 2)
+                            summary_txt = str(note.get("summary_text") or "")
+                            for b_item in decision["buys"]:
+                                if b_item.get("track_id") == "sp500" or str(b_item.get("code")) == str(note.get("from_code")):
+                                    b_item["basket_legs"] = legs
+                                    b_item["basket_summary"] = summary_txt
+                                    b_item["amount"] = actual_amt
+                            for row in decision.get("board") or []:
+                                if row.get("track_id") == "sp500" or str(row.get("code")) == str(note.get("from_code")):
+                                    row["buy_amount"] = actual_amt
+                                    row["basket_leg_count"] = len(legs)
+                                    row["basket_summary"] = summary_txt
+                                    if len(legs) > 1:
+                                        row["today_action"] = f"买入 {int(round(actual_amt))} 元 · 拼盘{len(legs)}只"
+                                    else:
+                                        row["today_action"] = f"买入 {int(round(actual_amt))} 元"
+                    decision["daily_new_cash"] = round(sum(float(b["amount"]) for b in decision["buys"]), 2)
+                    decision["total_buy_amount"] = round(
+                        decision["daily_new_cash"] + float(decision.get("rebalance_cash_used") or 0.0), 2
+                    )
+                order_results = submit_live_buys(
+                    resolved_buys,
+                    subaccount_id=subaccount_id,
+                    dry_run=effective_dry_run,
+                    on_order_submitted=(None if effective_dry_run else _persist_buy_immediately),
+                    on_order_status_updated=(None if effective_dry_run else _update_persisted_status),
+                )
+            except Exception as exc:
+                is_partial = isinstance(exc, PartialExecutionError) or submitted_buys_count > 0 or submitted_sells_count > 0
+                if not effective_dry_run and is_partial:
+                    store.set_meta(
+                        "live_execution_lock",
+                        {
+                            "trade_date": today_str,
+                            "status": "PARTIAL_ABORTED",
+                            "side": "BUY",
+                            "completed_count": submitted_buys_count,
+                            "sell_completed_count": submitted_sells_count,
+                            "error": str(exc),
+                            "locked_at": datetime.now().isoformat(timespec="seconds"),
+                        },
+                    )
+                    err_msg = (
+                        f"当日下单部分执行异常（买入已成交 {submitted_buys_count} 笔 / 赎回已成交 {submitted_sells_count} 笔"
+                        f"，均已逐笔落盘，已锁死当日自动重跑）：{exc}"
+                    )
+                    send_wechat_notice(f"【下单部分执行锁死】{today_str}", err_msg, local.get("notifier") or {})
+                else:
+                    err_msg = f"当日下单校验/提交中止：{exc}"
+                    send_wechat_notice(f"【下单异常中止】{today_str}", err_msg, local.get("notifier") or {})
                 raise
         order_results = sell_results + order_results
 
@@ -384,6 +552,7 @@ def run_trade_pipeline(
                 "preserved_live_record": True,
                 "trade_date": today_str,
                 "eval_data_date": eval_date,
+            **({"non_trading_day_note": f"今日（{today_str}）非A股交易日，以下按最近交易日 {eval_date} 净值模拟演练"} if (not is_td and effective_dry_run) else {}),
                 "mode": mode,
                 "sync_stats": sync_stats,
                 "decision": decision,
@@ -433,6 +602,7 @@ def run_trade_pipeline(
         return {
             "trade_date": today_str,
             "eval_data_date": eval_date,
+            **({"non_trading_day_note": f"今日（{today_str}）非A股交易日，以下按最近交易日 {eval_date} 净值模拟演练"} if (not is_td and effective_dry_run) else {}),
             "mode": mode,
             "sync_stats": sync_stats,
             "decision": decision,
