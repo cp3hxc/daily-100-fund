@@ -1878,7 +1878,7 @@
 
   initControls();
 
-  fetch("/data/dashboard.json?ts=" + Date.now())
+  fetch("./data/dashboard.json?ts=" + Date.now())
     .then((r) => r.json())
     .then((json) => renderAll(json))
     .catch((err) => {
