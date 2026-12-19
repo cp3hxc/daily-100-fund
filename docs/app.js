@@ -983,8 +983,6 @@
       `;
     }
 
-    const activePnlDays = winDays + lossDays;
-    const winRateTxt = activePnlDays > 0 ? `${((winDays / activePnlDays) * 100).toFixed(1)}%` : "--";
     const monthValTxt =
       pnlCount === 0
         ? "没收益"
@@ -1021,7 +1019,6 @@
 
       <div class="cal-summary-strip num">
         <span>本月 <strong class="${monthValCls}">${monthValTxt}</strong></span>
-        <span>胜率 <strong>${winRateTxt}</strong>（${winDays}红/${lossDays}绿）</span>
         <span>发车 <strong>${buyDays}</strong>天 · 观望 <strong>${skipDays}</strong>天</span>
       </div>
 
@@ -1114,7 +1111,6 @@
       { label: "近 20 日", val: periods.last_20d_pct },
       { label: "成立以来", val: periods.since_inception_pct },
       { label: "最大回撤", val: hasData && liveCurve.length >= 2 ? rs.max_drawdown_pct : null, neutral: true },
-      { label: "日胜率", val: rs.win_rate_pct, suffix: "%", unsigned: true },
     ];
 
     const contribs = rs.fund_contributions || [];
@@ -1189,7 +1185,7 @@
         <div class="ret-chart-wrap">
           <svg id="liveCurveSvg" viewBox="0 0 560 185" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
-        <div class="period-strip period-strip-5">
+        <div class="period-strip period-strip-4">
           ${periodCells
             .map((cell) => {
               const hasV = cell.val !== null && cell.val !== undefined;

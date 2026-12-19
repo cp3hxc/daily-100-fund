@@ -2423,6 +2423,15 @@ button.cal-day-cell:hover {
   gap: 10px;
 }
 
+.period-strip.period-strip-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+body.compact-card .period-strip.period-strip-4,
+body.narrow-returns .period-strip.period-strip-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .period-strip.period-strip-5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
