@@ -7,16 +7,26 @@ against dry-run overwrites, and optionally commits & pushes to GitHub Pages.
 """
 
 import argparse
+import functools
+import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_JSON = REPO_ROOT / "docs" / "data" / "dashboard.json"
+OVERVIEW_PNG = REPO_ROOT / "docs" / "assets" / "dashboard-overview.png"
+DEFAULT_CHROME_PATHS = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+]
 
 ALLOWED_TOP_KEYS = {
     "generated_at",
@@ -140,6 +150,84 @@ def _ensure_relative_fetch() -> List[str]:
     return fixed
 
 
+def _find_chrome_binary() -> str:
+    env_bin = os.environ.get("CHROME_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    for candidate in DEFAULT_CHROME_PATHS:
+        if Path(candidate).is_file():
+            return candidate
+    for name in ("google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return ""
+
+
+class _QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+def _capture_overview_screenshot(
+    target_png: Path,
+    width: int = 1360,
+    height: int = 1180,
+) -> Tuple[bool, str]:
+    chrome = _find_chrome_binary()
+    if not chrome:
+        return False, "chrome_not_found"
+
+    docs_dir = REPO_ROOT / "docs"
+    if not (docs_dir / "index.html").is_file():
+        return False, "docs_index_not_found"
+
+    handler = functools.partial(_QuietHTTPRequestHandler, directory=str(docs_dir))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="daily100_shot_") as tmp_dir:
+            tmp_png = Path(tmp_dir) / "dashboard-overview.png"
+            cmd = [
+                chrome,
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--hide-scrollbars",
+                "--force-device-scale-factor=1",
+                f"--window-size={width},{height}",
+                "--virtual-time-budget=6000",
+                f"--screenshot={tmp_png}",
+                f"http://127.0.0.1:{port}/index.html",
+            ]
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or f"exit_{proc.returncode}").strip()
+                return False, f"chrome_failed: {err[:200]}"
+            if not tmp_png.is_file() or tmp_png.stat().st_size <= 20_000:
+                size = tmp_png.stat().st_size if tmp_png.is_file() else 0
+                return False, f"screenshot_too_small ({size} bytes)"
+            target_png.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(tmp_png, target_png)
+            return True, ""
+    except subprocess.TimeoutExpired:
+        return False, "chrome_timeout"
+    except Exception as exc:
+        return False, f"capture_error: {exc}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sanitize & sync live dashboard JSON to GitHub Pages")
     parser.add_argument(
@@ -161,6 +249,16 @@ def main() -> int:
         "--push",
         action="store_true",
         help="Commit and push to origin main if dashboard content changed",
+    )
+    parser.add_argument(
+        "--skip-screenshot",
+        action="store_true",
+        help="Skip refreshing docs/assets/dashboard-overview.png",
+    )
+    parser.add_argument(
+        "--force-screenshot",
+        action="store_true",
+        help="Refresh docs/assets/dashboard-overview.png even if dashboard.json did not change",
     )
     args = parser.parse_args()
 
@@ -202,18 +300,45 @@ def main() -> int:
             changed = True
 
     fixed_assets = _ensure_relative_fetch()
+    need_screenshot = not args.skip_screenshot and (
+        changed or args.force_screenshot or not OVERVIEW_PNG.is_file()
+    )
 
-    if not changed and not fixed_assets:
-        print(json.dumps({"ok": True, "changed": False, "pushed": False}, ensure_ascii=False))
+    if not changed and not fixed_assets and not need_screenshot:
+        print(
+            json.dumps(
+                {"ok": True, "changed": False, "overview_updated": False, "pushed": False},
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     if changed:
         target_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    overview_updated = False
+    overview_error = ""
+    if need_screenshot:
+        overview_updated, overview_error = _capture_overview_screenshot(OVERVIEW_PNG)
+
+    if not changed and not fixed_assets and not overview_updated:
+        res: Dict[str, Any] = {
+            "ok": True,
+            "changed": False,
+            "overview_updated": False,
+            "pushed": False,
+        }
+        if overview_error:
+            res["overview_error"] = overview_error
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
     pushed = False
     if args.push:
         to_stage = [str(target_path.relative_to(REPO_ROOT))] if changed else []
         to_stage.extend(fixed_assets)
+        if overview_updated:
+            to_stage.append(str(OVERVIEW_PNG.relative_to(REPO_ROOT)))
         trade_date = (clean.get("latest_decision") or {}).get("trade_date") or "latest"
         _run_git(["add", *to_stage])
         diff = _run_git(["diff", "--cached", "--quiet"])
@@ -228,19 +353,18 @@ def main() -> int:
                 return 1
             pushed = True
 
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "changed": True,
-                "pushed": pushed,
-                "trade_date": (clean.get("latest_decision") or {}).get("trade_date", ""),
-                "mode": clean.get("mode", ""),
-                "target": str(target_path),
-            },
-            ensure_ascii=False,
-        )
-    )
+    out: Dict[str, Any] = {
+        "ok": True,
+        "changed": changed,
+        "overview_updated": overview_updated,
+        "pushed": pushed,
+        "trade_date": (clean.get("latest_decision") or {}).get("trade_date", ""),
+        "mode": clean.get("mode", ""),
+        "target": str(target_path),
+    }
+    if overview_error:
+        out["overview_error"] = overview_error
+    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 
