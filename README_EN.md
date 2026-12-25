@@ -23,7 +23,7 @@
 >
 > **👉 [cp3hxc.github.io/daily-100-fund](https://cp3hxc.github.io/daily-100-fund/)**
 >
-> Base unit **100 CNY** (`1x / 1.5x / 2x`), daily cap **300 CNY**, Strategy **V2.1.1** (includes tiered US broad-index QDII quota splitting and an 800 CNY single-equity cap during startup below 3,000 CNY). Real live holdings and 3-year historical backtests are strictly separated.
+> Base unit **100 CNY** (`1x / 1.5x / 2x`), daily cap **300 CNY**, Strategy **V2.2** (tiered US broad-index QDII quota splitting, dual-growth style-bucket cap, balanced 15%/15% gold & bond defense, falling-knife cooldown, and valuation-guarded overweight trims). Real live holdings and 3-year fee-adjusted historical backtests are strictly separated.
 
 ---
 
@@ -62,16 +62,17 @@ Offline 3-second UI preview: `python3 workflows/cli.py serve --demo`.
 
 ---
 
-## Strategy V2.1 Rules & Safety Guards
+## Strategy V2.2 Rules & Safety Guards
 
 Tracks **9 low-fee OTC asset classes** (5 A-share broad indices + **1 tiered US broad-index QDII basket** + gold + policy bank bond + ultra-short bond piggybank, all customizable in [`config/pool.json`](config/pool.json)):
 
-1. **Buy more when cheaper (100 / 150 / 200 CNY, capped at 300 CNY/day)** across up to 2 equity tracks.
-2. **Three hard discipline rules**:
-   - Skip any equity fund up `> +2%` intraday (no chasing rallies); prioritize intraday dips `<= -1.5%`.
-   - Below 3,000 CNY total holdings, cap any single equity track at **800 CNY** (switching to a **25%** weight cap once total holdings reach 3,000 CNY).
-   - Strict **FIFO `>= 7` calendar days** holding check on all redemptions to avoid 1.5% short-term penalty fees, plus automatic **QDII quota probing & basket splitting** (`core/us_quota.py`) when US funds enforce daily purchase caps.
-3. **Defensive cushion + piggybank**: Maintain gold + bonds toward 30%–40%; when all equities look expensive, automatically park 100 CNY in the ultra-short bond piggybank (up to 30%), reload 25% into deep-value dips when eligible (`>= 200 CNY`, 7+ calendar days), and trim 20% after 15 trading days when overbought.
+1. **Buy more when cheaper (100 / 150 / 200 CNY, capped at 300 CNY/day)** across up to 2 equity tracks, using volatility-normalized MA bias for non-PE tracks and a **15% US core floor** so overseas equities are not crowded out by low-PE A-shares.
+2. **Four hard discipline rules**:
+   - Skip any equity or defensive fund up `> +2%` intraday (including dividend & gold proxies); prioritize intraday dips `<= -1.5%`.
+   - Below **4,800 CNY** total holdings, cap any single equity track at **1,200 CNY** and the A-share growth bucket (ChiNext + STAR 50) at **1,600 CNY** (seamlessly switching to **25%** single-track / **35%** growth-bucket caps at 4,800 CNY).
+   - **Falling-knife cooldown**: step down to `1.0x` after 3 consecutive high-multiplier days or if drawdown since the last recent buy is `< 2%`.
+   - Strict **FIFO `>= 7` calendar days** holding check on all redemptions, higher take-profit hurdles when redemption fees exceed `0.1%`, **zero forced overweight trims while still undervalued**, plus automatic **QDII quota probing & basket splitting** (`core/us_quota.py`).
+3. **Balanced 15%/15% gold & bond cushion + piggybank**: Fill whichever defensive leg (gold 15% / bond 15%) has the larger deficit to target (gold stops buying at 20%); when all equities look expensive, automatically park 100 CNY in the ultra-short bond piggybank (up to 30%), reload 25% into deep-value dips when eligible (`>= 200 CNY`, 7+ calendar days), and trim 20% after 15 trading days when overbought or above `35%` equity / `28%` gold out of the cheap zone.
 
 ---
 

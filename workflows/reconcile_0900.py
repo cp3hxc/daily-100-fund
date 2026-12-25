@@ -14,6 +14,7 @@ from core.config import DATA_DIR, load_local, load_pool, load_strategy
 from core.dashboard_builder import build_and_write_outputs
 from core.data_provider import create_data_client, sync_incremental
 from core.store import Store
+from workflows.trade_1415 import _maybe_sync_public_dashboard
 
 
 def run_reconcile(target_date: str = "") -> Dict[str, Any]:
@@ -78,14 +79,16 @@ def run_reconcile(target_date: str = "") -> Dict[str, Any]:
                     real_invested_cum=invested,
                 )
 
+        eff_mode = "live" if local.get("live_enabled") else "dry-run"
         out_paths = build_and_write_outputs(
             store=store,
             pool=pool,
             strategy_cfg=strategy_cfg,
             backtest_data=bt,
             live_holdings=holdings,
-            mode="live" if local.get("live_enabled") else "dry-run",
+            mode=eff_mode,
         )
+        public_sync_res = _maybe_sync_public_dashboard(local, out_paths.get("dashboard"), eff_mode)
 
         return {
             "reconcile_date": target_date or date.today().strftime("%Y-%m-%d"),
@@ -93,4 +96,5 @@ def run_reconcile(target_date: str = "") -> Dict[str, Any]:
             "holdings_count": len(holdings),
             "live_point": live_point,
             "outputs": {k: str(v) for k, v in out_paths.items()},
+            "public_dashboard_sync": public_sync_res,
         }

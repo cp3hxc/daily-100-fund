@@ -834,7 +834,7 @@ def build_and_write_outputs(
     today_str = datetime.now().strftime("%Y-%m-%d")
     valid_live_orders = [o for o in orders if _is_valid_live_order(o)]
     in_transit_orders: List[Dict[str, Any]] = []
-    if mode == "live":
+    if valid_live_orders:
         for o in valid_live_orders:
             if str(o.get("side") or "").upper() == "BUY" and not _is_confirmed_order(o):
                 in_transit_orders.append(
@@ -905,11 +905,17 @@ def build_and_write_outputs(
         "gold_bond_amount": gold_bond_amount,
         "defensive_amount": defensive_amount,
         "equity_pct": round(equity_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
+        "gold_pct": round(gold_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
+        "bond_pct": round(bond_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "gold_bond_pct": round(gold_bond_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "short_bond_pct": round(short_bond_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "defensive_pct": round(defensive_amount / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
         "defensive_target_pct": round(float(strategy_cfg.get("defensive_target_weight", 0.30)) * 100.0, 1),
         "defensive_max_pct": round(float(strategy_cfg.get("defensive_max_weight", 0.40)) * 100.0, 1),
+        "defensive_sub_targets_pct": {
+            str(k): round(float(v) * 100.0, 1)
+            for k, v in (strategy_cfg.get("defensive_sub_targets") or {}).items()
+        },
         "in_transit_orders": in_transit_orders,
     }
 
@@ -942,6 +948,35 @@ def build_and_write_outputs(
             "pct": round(top_amt / alloc_total * 100.0, 1),
         }
 
+    # Style-bucket concentration check (e.g. cn_growth = cyb + kc50) across holdings + in-transit
+    style_group_by_code: Dict[str, str] = {}
+    for tr in pool.get("tracks", []):
+        sg = str(tr.get("style_group") or "").strip()
+        if not sg:
+            continue
+        for item in [tr.get("primary") or {}, *(tr.get("tiers") or []), *(tr.get("backups") or [])]:
+            if item.get("code"):
+                style_group_by_code[str(item["code"])] = sg
+    style_bucket_amounts: Dict[str, float] = {}
+    for h in holdings:
+        sg = style_group_by_code.get(str(h.get("code") or ""), "")
+        if sg:
+            style_bucket_amounts[sg] = style_bucket_amounts.get(sg, 0.0) + float(h.get("market_value") or 0.0)
+    for o in in_transit_orders:
+        sg = style_group_by_code.get(str(o.get("fund_code") or ""), "")
+        if sg:
+            style_bucket_amounts[sg] = style_bucket_amounts.get(sg, 0.0) + float(o.get("amount") or 0.0)
+    style_buckets_status: Dict[str, Dict[str, Any]] = {}
+    for sg_key, sg_cfg in (strategy_cfg.get("style_bucket_caps") or {}).items():
+        amt_b = round(style_bucket_amounts.get(sg_key, 0.0), 2)
+        style_buckets_status[sg_key] = {
+            "label": str((sg_cfg or {}).get("label") or sg_key),
+            "amount": amt_b,
+            "pct": round(amt_b / alloc_total * 100.0, 1) if alloc_total > 0 else 0.0,
+            "startup_max_yuan": float((sg_cfg or {}).get("startup_max_yuan") or 0.0),
+            "mature_weight_cap_pct": round(float((sg_cfg or {}).get("mature_weight_cap") or 0.0) * 100.0, 1),
+        }
+
     discipline = {
         "live_trading_days": live_days,
         "buy_days_count": buy_days_count,
@@ -949,6 +984,7 @@ def build_and_write_outputs(
         "intraday_blocked_count": intraday_blocked_count,
         "rebalance_count": rebalance_count,
         "max_single_track": max_single_track,
+        "style_buckets": style_buckets_status,
     }
 
     today_pending_amt = float((latest_decision or {}).get("total_buy_amount") or 0.0)
@@ -999,6 +1035,9 @@ def build_and_write_outputs(
     risk_summary = {
         "valuation_alerts": (latest_decision or {}).get("valuation_alerts") or [],
         "intraday_blocked": (latest_decision or {}).get("intraday_blocked") or [],
+        "style_bucket_blocked": (latest_decision or {}).get("style_bucket_blocked") or [],
+        "cooldown_stepdowns": (latest_decision or {}).get("cooldown_stepdowns") or [],
+        "us_tier3_cleanup_hints": (latest_decision or {}).get("us_tier3_cleanup_hints") or [],
         "eval_data_date": (latest_decision or {}).get("eval_data_date") or (latest_decision or {}).get("trade_date"),
         "generated_at": generated_at,
         "latest_curve_date": live_curve[-1]["trade_date"] if live_curve else None,
@@ -1007,7 +1046,7 @@ def build_and_write_outputs(
     payload = {
         "generated_at": generated_at,
         "mode": mode,
-        "strategy_version": str(strategy_cfg.get("version", "2.1")),
+        "strategy_version": str(strategy_cfg.get("version", "2.2")),
         "pool_count": len(funds),
         "rules_summary": strategy_cfg.get("plain_summary", ""),
         "unit_amount": strategy_cfg.get("unit_amount", 100.0),
@@ -1098,13 +1137,19 @@ def build_and_write_outputs(
         rep_payload = {
             "trade_date": d_str,
             "mode": mode,
+            "strategy_version": payload["strategy_version"],
             "headline": latest_decision["headline"],
             "buys": latest_decision["buys"],
             "rebalance_buys": latest_decision["rebalance_buys"],
             "sells": latest_decision["sells"],
+            "style_bucket_blocked": latest_decision.get("style_bucket_blocked") or [],
+            "cooldown_stepdowns": latest_decision.get("cooldown_stepdowns") or [],
+            "us_tier3_cleanup_hints": latest_decision.get("us_tier3_cleanup_hints") or [],
             "board": latest_decision["board"],
             "us_quota_monitor": us_quota_monitor,
             "holdings_grouped": holdings_grouped,
+            "allocation": allocation,
+            "discipline": discipline,
             "kpis": payload["kpis"],
             "backtest_summary": bt_summary,
         }

@@ -1,5 +1,6 @@
-"""Cached 3-year baseline backtest and incremental live benchmark curve builder."""
+"""Cached 3-year baseline backtest (with realistic buy/redeem fees & yearly breakdown) and live benchmark builder."""
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
@@ -53,6 +54,18 @@ def _xirr_pct(cashflows: List[tuple]) -> float:
     return round(((lo + hi) / 2.0) * 100.0, 2)
 
 
+def _buy_fee_rate_for_fund(fund: Dict[str, Any], strategy_cfg: Dict[str, Any]) -> float:
+    """Resolve realistic OTC 1-折 subscription fee rate for a fund."""
+    if fund.get("buy_fee_rate") is not None:
+        return max(0.0, float(fund["buy_fee_rate"]))
+    ac = str(fund.get("asset_class") or "equity")
+    if ac == "short_bond":
+        return 0.0
+    if ac == "bond":
+        return 0.0008
+    return max(0.0, float(strategy_cfg.get("default_buy_fee_rate", 0.0012)))
+
+
 def run_or_load_backtest(
     store: Store,
     pool: Dict[str, Any],
@@ -60,14 +73,13 @@ def run_or_load_backtest(
     force: bool = False,
 ) -> Dict[str, Any]:
     """
-    Compute 3-year historical backtest using cached Fuyao NAV & indicators,
-    reusing cached result unless config hash changes or new trading dates appear and force=True.
+    Compute 3-year historical backtest using cached NAV & indicators (with buy + FIFO redeem fees
+    and per-year breakdown), reusing cached result unless config hash changes or force=True.
     """
     funds = primary_funds(pool)
     cfg_h = config_hash(pool, strategy_cfg)
     bench_code = pool["benchmark_primary"]["thscode"]
 
-    # Fast cache check before loading thousands of NAV/indicator rows from SQLite
     cached = None if force else store.get_backtest_cache(cfg_h)
     if cached:
         bench_latest = store.latest_nav_date(bench_code)
@@ -95,14 +107,21 @@ def run_or_load_backtest(
     lots: Dict[str, List[Dict[str, Any]]] = {f["thscode"]: [] for f in funds}
     tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in funds}
     settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in funds}
+    buy_fee_by_code = {f["thscode"]: _buy_fee_rate_for_fund(f, strategy_cfg) for f in funds}
+    bench_buy_fee = buy_fee_by_code.get(bench_code, float(strategy_cfg.get("default_buy_fee_rate", 0.0012)))
     min_hold_days = int(strategy_cfg.get("rebalance_min_hold_days", 7))
     min_sell_amount = float(strategy_cfg.get("rebalance_min_sell_amount", 100.0))
     trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
 
     last_rebal_idx = {f["thscode"]: -999 for f in funds}
+    high_mult_streak: Dict[str, int] = {f["thscode"]: 0 for f in funds}
+    last_buy_nav: Dict[str, float] = {}
+    last_buy_idx: Dict[str, int] = {}
+
     pending_by_day: Dict[int, float] = {}
     pending_rebal_cash = 0.0
     invested_cum = 0.0
+    total_buy_fees = 0.0
     total_redeem_fees = 0.0
 
     b_hs300_shares = 0.0
@@ -115,16 +134,33 @@ def run_or_load_backtest(
     rebal_count = 0
     gold_rebal_count = 0
     piggy_reload_count = 0
+    knife_cooldown_count = 0
+    yearly_stats: Dict[str, Dict[str, Any]] = {}
     cashflows = []
     series = []
 
     for i, d in enumerate(bt_dates):
+        yr = d[:4]
+        if yr not in yearly_stats:
+            yearly_stats[yr] = {
+                "year": yr,
+                "trading_days": 0,
+                "invested": 0.0,
+                "buy_fees": 0.0,
+                "redeem_fees": 0.0,
+                "rebalance_count": 0,
+                "points": [],
+            }
+        ys = yearly_stats[yr]
+        ys["trading_days"] += 1
+
         pending_rebal_cash += pending_by_day.pop(i, 0.0)
         metrics_map = {}
         holdings_val = {}
         gap_days = {}
         elig_sell_val = {}
         fee_rate_est = {}
+        buy_ctx = {}
         for f in funds:
             c = f["thscode"]
             metrics_map[c] = compute_fund_metrics(
@@ -149,6 +185,12 @@ def run_or_load_backtest(
             )
             elig_sell_val[c] = preview["eligible_value"]
             fee_rate_est[c] = preview["effective_fee_rate"]
+            if c in last_buy_idx:
+                buy_ctx[c] = {
+                    "high_mult_streak": high_mult_streak.get(c, 0),
+                    "days_since_last_buy": i - last_buy_idx[c],
+                    "last_buy_nav": last_buy_nav.get(c),
+                }
 
         dec = evaluate_day(
             trade_date=d,
@@ -160,7 +202,9 @@ def run_or_load_backtest(
             cfg=strategy_cfg,
             eligible_sell_value=elig_sell_val,
             expected_sell_fee_rates=fee_rate_est,
+            recent_buy_context=buy_ctx,
         )
+        knife_cooldown_count += len(dec.get("cooldown_stepdowns") or [])
 
         # Process sells with FIFO >= min_hold_days guard, tiered fees, and T+2/T+3 settlement
         for s in dec["sells"]:
@@ -178,39 +222,67 @@ def run_or_load_backtest(
                 continue
             lots[c] = res["remaining_lots"]
             total_redeem_fees += res["fee_amount"]
+            ys["redeem_fees"] += res["fee_amount"]
             settle_idx = i + settle_days_by_code.get(c, 2)
             pending_by_day[settle_idx] = pending_by_day.get(settle_idx, 0.0) + res["net_amount"]
             last_rebal_idx[c] = i
             rebal_count += 1
+            ys["rebalance_count"] += 1
             if s.get("asset_class") == "gold":
                 gold_rebal_count += 1
             elif s.get("asset_class") == "short_bond":
                 piggy_reload_count += 1
 
-        # Process buys (daily budget + settled rebalance rotation)
+        # Update falling-knife streak state for tomorrow
+        bought_mult = {b["thscode"]: float(b.get("multiplier", 1.0)) for b in dec["buys"]}
+        for f in funds:
+            c = f["thscode"]
+            if c in bought_mult:
+                high_mult_streak[c] = (high_mult_streak.get(c, 0) + 1) if bought_mult[c] >= 1.5 else 0
+                last_buy_nav[c] = navs[c][d]
+                last_buy_idx[c] = i
+            else:
+                high_mult_streak[c] = 0
+
+        # Process buys (daily budget + settled rebalance rotation) with realistic subscription fees
         if any(b.get("is_piggybank") for b in dec["buys"]):
             piggybank_days += 1
         for b in dec["buys"]:
             c = b["thscode"]
-            lots[c].append({"buy_date": d, "shares": b["amount"] / navs[c][d]})
+            amt = float(b["amount"])
+            bf_rate = buy_fee_by_code.get(c, 0.0)
+            bf = amt * bf_rate / (1.0 + bf_rate) if bf_rate > 0 else 0.0
+            total_buy_fees += bf
+            ys["buy_fees"] += bf
+            lots[c].append({"buy_date": d, "shares": (amt - bf) / navs[c][d]})
 
         for rb in dec["rebalance_buys"]:
             c = rb["thscode"]
-            lots[c].append({"buy_date": d, "shares": rb["amount"] / navs[c][d]})
-            pending_rebal_cash -= rb["amount"]
+            amt = float(rb["amount"])
+            bf_rate = buy_fee_by_code.get(c, 0.0)
+            bf = amt * bf_rate / (1.0 + bf_rate) if bf_rate > 0 else 0.0
+            total_buy_fees += bf
+            ys["buy_fees"] += bf
+            lots[c].append({"buy_date": d, "shares": (amt - bf) / navs[c][d]})
+            pending_rebal_cash -= amt
 
         daily_new = float(dec["daily_new_cash"])
         invested_cum += daily_new
+        ys["invested"] += daily_new
         day_buckets[str(min(3, int(dec["daily_buy_count"])))] += 1
 
         if daily_new > 0:
             cashflows.append((datetime.strptime(d, "%Y-%m-%d"), -daily_new))
             b_hs300_cost += daily_new
-            b_hs300_shares += daily_new / navs[bench_code][d]
+            hs_net = daily_new / (1.0 + bench_buy_fee) if bench_buy_fee > 0 else daily_new
+            b_hs300_shares += hs_net / navs[bench_code][d]
             b_eq_cost += daily_new
             per_fund = daily_new / float(len(funds))
             for f in funds:
-                b_eq_shares[f["thscode"]] += per_fund / navs[f["thscode"]][d]
+                c = f["thscode"]
+                bf_r = buy_fee_by_code.get(c, 0.0)
+                net_pf = per_fund / (1.0 + bf_r) if bf_r > 0 else per_fund
+                b_eq_shares[c] += net_pf / navs[c][d]
 
         in_transit_rebal = sum(pending_by_day.values())
         strat_val = (
@@ -225,18 +297,18 @@ def run_or_load_backtest(
         hs300_ret = ((hs300_val / b_hs300_cost - 1.0) * 100.0) if b_hs300_cost > 0 else 0.0
         eq_ret = ((eq_val / b_eq_cost - 1.0) * 100.0) if b_eq_cost > 0 else 0.0
 
-        series.append(
-            {
-                "date": d,
-                "invested": round(invested_cum, 2),
-                "strategy_val": round(strat_val, 2),
-                "strategy_ret": round(strat_ret, 2),
-                "hs300_val": round(hs300_val, 2),
-                "hs300_ret": round(hs300_ret, 2),
-                "eq_val": round(eq_val, 2),
-                "eq_ret": round(eq_ret, 2),
-            }
-        )
+        pt = {
+            "date": d,
+            "invested": round(invested_cum, 2),
+            "strategy_val": round(strat_val, 2),
+            "strategy_ret": round(strat_ret, 2),
+            "hs300_val": round(hs300_val, 2),
+            "hs300_ret": round(hs300_ret, 2),
+            "eq_val": round(eq_val, 2),
+            "eq_ret": round(eq_ret, 2),
+        }
+        series.append(pt)
+        ys["points"].append(pt)
 
     last = series[-1] if series else {}
     strat_mdd = _max_drawdown_pct(series, "strategy_ret") if series else 0.0
@@ -244,6 +316,33 @@ def run_or_load_backtest(
         cashflows.append((datetime.strptime(bt_dates[-1], "%Y-%m-%d"), float(last.get("strategy_val", 0.0))))
     strat_xirr = _xirr_pct(cashflows)
     calmar = round(strat_xirr / abs(strat_mdd), 2) if strat_mdd < 0 else 0.0
+
+    yearly_breakdown: List[Dict[str, Any]] = []
+    prev_end_ret = 0.0
+    for yr in sorted(yearly_stats.keys()):
+        ys = yearly_stats[yr]
+        pts = ys["points"]
+        if not pts:
+            continue
+        end_pt = pts[-1]
+        yr_mdd = _max_drawdown_pct(pts, "strategy_ret")
+        yr_delta_ret = round(float(end_pt["strategy_ret"]) - prev_end_ret, 2)
+        prev_end_ret = float(end_pt["strategy_ret"])
+        yearly_breakdown.append(
+            {
+                "year": yr,
+                "trading_days": ys["trading_days"],
+                "invested": round(ys["invested"], 2),
+                "end_value": end_pt["strategy_val"],
+                "cum_return_pct": end_pt["strategy_ret"],
+                "year_return_delta_pct": yr_delta_ret,
+                "max_drawdown_pct": yr_mdd,
+                "buy_fees": round(ys["buy_fees"], 2),
+                "redeem_fees": round(ys["redeem_fees"], 2),
+                "rebalance_count": ys["rebalance_count"],
+            }
+        )
+
     summary = {
         "start_date": bt_dates[0] if bt_dates else "",
         "end_date": bt_dates[-1] if bt_dates else "",
@@ -268,7 +367,11 @@ def run_or_load_backtest(
         "rebalance_count": rebal_count,
         "gold_rebalance_count": gold_rebal_count,
         "piggybank_reload_count": piggy_reload_count,
+        "knife_cooldown_count": knife_cooldown_count,
+        "total_buy_fees": round(total_buy_fees, 2),
         "total_redeem_fees": round(total_redeem_fees, 2),
+        "total_fees": round(total_buy_fees + total_redeem_fees, 2),
+        "yearly_breakdown": yearly_breakdown,
     }
     store.save_backtest_cache(cfg_h, latest_date, summary, series)
     return {"cfg_hash": cfg_h, "as_of_date": latest_date, "summary": summary, "series": series}
@@ -301,8 +404,6 @@ def append_live_benchmark_point(
             return float(series[max(le_dates)])
         return float(series[min(series.keys())])
 
-    # Primary path: idempotently replay confirmed live orders by exact order date NAV
-    # so benchmark cost basis always matches broker-confirmed invested capital.
     all_orders = list(reversed(store.list_orders(limit=10000)))
     confirmed_orders = [
         o
@@ -354,8 +455,6 @@ def append_live_benchmark_point(
             used_order_replay = True
 
     if not used_order_replay:
-        # Fallback path when no confirmed orders exist in store (e.g. direct unit tests):
-        # ensure benchmark capital tracks real_invested_cum delta instead of partial daily_new_cash.
         prev = store.get_latest_live_curve_point()
         hs300_shares = float(prev["bench_hs300_shares"]) if prev else 0.0
         eq_shares = json.loads(prev["bench_eq_shares_json"]) if prev else {f["thscode"]: 0.0 for f in funds}

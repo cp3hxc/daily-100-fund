@@ -230,6 +230,68 @@ class PublicFundClient:
         return {}
 
 
+def fetch_eastmoney_intraday_snapshots(
+    secids: List[str],
+    timeout: float = 6.0,
+) -> Dict[str, Dict[str, Any]]:
+    """Fetch real-time intraday snapshots for indices/ETFs via Eastmoney's batch quote API (zero-key)."""
+    valid = [str(s).strip() for s in secids if s and str(s).strip()]
+    if not valid:
+        return {}
+    unique_secids = list(dict.fromkeys(valid))
+    by_code = {s.split(".", 1)[1]: s for s in unique_secids if "." in s}
+    qs = urllib.parse.urlencode(
+        {
+            "fltt": "2",
+            "secids": ",".join(unique_secids),
+            "fields": "f12,f14,f2,f3",
+        }
+    )
+    url = f"https://push2.eastmoney.com/api/qt/ulist.np/get?{qs}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            "Referer": "https://quote.eastmoney.com/",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return {}
+
+    diff = ((payload or {}).get("data") or {}).get("diff") or []
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in diff:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("f12") or "").strip()
+        secid = by_code.get(code)
+        if not secid:
+            continue
+        try:
+            pct = float(row.get("f3"))
+        except (TypeError, ValueError):
+            continue
+        try:
+            last_price = float(row.get("f2"))
+        except (TypeError, ValueError):
+            last_price = None
+        out[secid] = {
+            "secid": secid,
+            "code": code,
+            "name": str(row.get("f14") or ""),
+            "last_price": last_price,
+            "price_change_ratio_pct": round(pct, 2),
+            "source": "eastmoney",
+        }
+    return out
+
+
 def create_data_client(prefer_fuyao: bool = True, timeout: int = 20):
     """Return FuyaoClient if an API key is configured; otherwise fall back to zero-key PublicFundClient."""
     if prefer_fuyao:

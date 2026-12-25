@@ -127,14 +127,56 @@ def _semantic_payload(doc: Dict[str, Any]) -> Dict[str, Any]:
     return copy
 
 
-def _run_git(args: List[str]) -> subprocess.CompletedProcess:
+def _detect_proxy_env() -> Dict[str, str]:
+    """Build subprocess env inheriting macOS system HTTP/HTTPS proxy when shell proxy vars are unset."""
+    env = dict(os.environ)
+    if any(env.get(k) for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")):
+        return env
+    if sys.platform != "darwin":
+        return env
+    try:
+        proc = subprocess.run(["scutil", "--proxy"], capture_output=True, text=True, timeout=3, check=False)
+        if proc.returncode != 0:
+            return env
+        txt = proc.stdout or ""
+        m_https_en = re.search(r"HTTPSEnable\s*:\s*1", txt)
+        m_https_host = re.search(r"HTTPSProxy\s*:\s*(\S+)", txt)
+        m_https_port = re.search(r"HTTPSPort\s*:\s*(\d+)", txt)
+        m_http_en = re.search(r"HTTPEnable\s*:\s*1", txt)
+        m_http_host = re.search(r"HTTPProxy\s*:\s*(\S+)", txt)
+        m_http_port = re.search(r"HTTPPort\s*:\s*(\d+)", txt)
+        if m_https_en and m_https_host and m_https_port:
+            proxy_url = f"http://{m_https_host.group(1)}:{m_https_port.group(1)}"
+            env["HTTPS_PROXY"] = proxy_url
+            env["https_proxy"] = proxy_url
+        if m_http_en and m_http_host and m_http_port:
+            proxy_url = f"http://{m_http_host.group(1)}:{m_http_port.group(1)}"
+            env["HTTP_PROXY"] = proxy_url
+            env["http_proxy"] = proxy_url
+    except Exception:
+        pass
+    return env
+
+
+def _run_git(args: List[str], use_proxy: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],
         cwd=str(REPO_ROOT),
+        env=_detect_proxy_env() if use_proxy else None,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def _ahead_commit_count() -> int:
+    proc = _run_git(["rev-list", "--count", "origin/main..HEAD"])
+    if proc.returncode != 0:
+        return 0
+    try:
+        return int((proc.stdout or "0").strip())
+    except ValueError:
+        return 0
 
 
 def _ensure_relative_fetch() -> List[str]:
@@ -305,9 +347,16 @@ def main() -> int:
     )
 
     if not changed and not fixed_assets and not need_screenshot:
+        pushed_pending = False
+        if args.push and _ahead_commit_count() > 0:
+            push = _run_git(["push", "origin", "main"], use_proxy=True)
+            if push.returncode != 0:
+                print(json.dumps({"ok": False, "error": push.stderr.strip()}, ensure_ascii=False))
+                return 1
+            pushed_pending = True
         print(
             json.dumps(
-                {"ok": True, "changed": False, "overview_updated": False, "pushed": False},
+                {"ok": True, "changed": False, "overview_updated": False, "pushed": pushed_pending},
                 ensure_ascii=False,
             )
         )
@@ -340,14 +389,16 @@ def main() -> int:
         if overview_updated:
             to_stage.append(str(OVERVIEW_PNG.relative_to(REPO_ROOT)))
         trade_date = (clean.get("latest_decision") or {}).get("trade_date") or "latest"
-        _run_git(["add", *to_stage])
+        if to_stage:
+            _run_git(["add", *to_stage])
         diff = _run_git(["diff", "--cached", "--quiet"])
         if diff.returncode != 0:
             commit = _run_git(["commit", "-m", f"chore(live): update public dashboard ({trade_date})"])
             if commit.returncode != 0:
                 print(json.dumps({"ok": False, "error": commit.stderr.strip()}, ensure_ascii=False))
                 return 1
-            push = _run_git(["push", "origin", "main"])
+        if diff.returncode != 0 or _ahead_commit_count() > 0:
+            push = _run_git(["push", "origin", "main"], use_proxy=True)
             if push.returncode != 0:
                 print(json.dumps({"ok": False, "error": push.stderr.strip()}, ensure_ascii=False))
                 return 1

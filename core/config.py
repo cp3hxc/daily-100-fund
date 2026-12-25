@@ -65,7 +65,9 @@ def primary_funds(pool: Dict[str, Any]) -> list:
         p["track_id"] = track["track_id"]
         p["track_name"] = track["track_name"]
         p["asset_class"] = track["asset_class"]
+        p["style_group"] = track.get("style_group", "")
         p["index_thscode"] = track.get("index_thscode")
+        p["eastmoney_secid"] = track.get("eastmoney_secid")
         if track.get("basket_mode"):
             p["basket_mode"] = track["basket_mode"]
         for opt_key in ("buy_bias_override", "strong_bias_override", "rebalance_bias_override"):

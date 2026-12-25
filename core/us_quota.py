@@ -550,3 +550,69 @@ def plan_us_basket_sells(
         return [], blocked_legs
 
     return sell_legs, blocked_legs
+
+
+def evaluate_us_tier3_cleanup(
+    holdings_by_code: Dict[str, float],
+    quota_monitor: Optional[Dict[str, Any]],
+    pool: Dict[str, Any],
+    eligible_sell_by_code: Optional[Dict[str, float]] = None,
+    fee_rates_by_code: Optional[Dict[str, float]] = None,
+    profit_pct_by_code: Optional[Dict[str, float]] = None,
+    cap_threshold: float = 100.0,
+    min_cleanup_yuan: float = 100.0,
+) -> List[Dict[str, Any]]:
+    """Identify high-fee Tier 3 US equal-weight holdings ready to swap back to Tier 1/2 once core quota reopens.
+
+    Triggers an advisory cleanup hint only when:
+    1. Tier 1+2 core daily quota >= cap_threshold (so replacement capacity actually exists);
+    2. Tier 3 holding (e.g. 519981 1.3% / 096001 1.2%) has >= min_cleanup_yuan penalty-free (>=7d) shares;
+    3. Either redemption fee is 0% (held >= 365d) OR realized profit % >= max(1.5%, 2.5x redemption fee rate).
+    """
+    if not quota_monitor or float(quota_monitor.get("core_avail") or 0.0) < float(cap_threshold):
+        return []
+    track = us_basket_track(pool) or {}
+    tier3_items = [t for t in (track.get("tiers") or []) if int(t.get("tier") or 3) == 3]
+    tier3_items.sort(key=lambda t: -float(t.get("mgmt_fee_pct") or 0.0))
+
+    hints: List[Dict[str, Any]] = []
+    core_avail = float(quota_monitor.get("core_avail") or 0.0)
+    for t in tier3_items:
+        code = str(t.get("code") or "").split(".")[0].strip()
+        val = float((holdings_by_code or {}).get(code) or 0.0)
+        if val < float(min_cleanup_yuan):
+            continue
+        elig = float((eligible_sell_by_code or {}).get(code, val))
+        if elig < float(min_cleanup_yuan):
+            continue
+        fee_rate = float((fee_rates_by_code or {}).get(code, 0.005))
+        profit_pct = (profit_pct_by_code or {}).get(code)
+        min_profit_needed = max(1.5, fee_rate * 100.0 * 2.5)
+        fee_free = fee_rate <= 1e-6
+        profit_covered = profit_pct is not None and float(profit_pct) >= min_profit_needed
+        if not (fee_free or profit_covered):
+            continue
+        mgmt_fee = float(t.get("mgmt_fee_pct") or 1.2)
+        why = (
+            "已满免赎回费期限"
+            if fee_free
+            else f"当前浮盈{float(profit_pct):+.2f}%已覆盖{fee_rate*100:.2f}%赎回费"
+        )
+        hints.append(
+            {
+                "code": code,
+                "thscode": t.get("thscode") or f"{code}.OF",
+                "short_name": t.get("short_name") or t.get("name") or code,
+                "mgmt_fee_pct": mgmt_fee,
+                "held_value": round(val, 2),
+                "eligible_value": round(elig, 2),
+                "est_fee_rate": round(fee_rate, 4),
+                "profit_pct": round(float(profit_pct), 2) if profit_pct is not None else None,
+                "core_avail": round(core_avail, 2),
+                "reason": (
+                    f"美股核心额度已放开至{core_avail:.0f}元，高费率兜底基 {t.get('short_name') or code}({code}, 管理费{mgmt_fee:.1f}%) "
+                    f"{why}，可分批置换回第1/2档低费率核心美股"
+                ),
+            }
+        )
+    return hints

@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "unit_amount": 100.0,
   "max_daily_funds": 3,
   "max_daily_budget": 300.0,
@@ -13,6 +13,8 @@
   "equity_bias60_buy_threshold": -3.0,
   "equity_bias60_strong_threshold": -6.0,
   "equity_bias60_rebalance_threshold": 10.0,
+  "use_vol_normalized_bias_score": true,
+  "us_core_floor_weight": 0.15,
   "max_bias60_pct": {
     "equity": 5.0,
     "gold": 3.0,
@@ -20,16 +22,29 @@
     "short_bond": 1.0
   },
   "max_intraday_buy_pct": 2.0,
+  "max_intraday_defensive_buy_pct": 2.0,
   "intraday_dip_bonus_pct": -1.5,
   "pe5y_jump_alert_pct": 15.0,
   "single_equity_weight_cap": 0.25,
-  "weight_cap_min_total_val": 3000.0,
-  "startup_single_equity_max_yuan": 800.0,
+  "weight_cap_min_total_val": 4800.0,
+  "startup_single_equity_max_yuan": 1200.0,
+  "style_bucket_caps": {
+    "cn_growth": {
+      "label": "A股高弹性成长（创业板+科创50）",
+      "startup_max_yuan": 1600.0,
+      "mature_weight_cap": 0.35
+    }
+  },
   "defensive_target_weight": 0.30,
   "defensive_max_weight": 0.40,
+  "defensive_sub_targets": {
+    "gold": 0.15,
+    "bond": 0.15
+  },
   "enable_gold_rebalance": true,
   "gold_rebalance_bias_pct": 8.0,
-  "gold_weight_cap": 0.25,
+  "gold_weight_cap": 0.20,
+  "gold_rebalance_weight_threshold": 0.28,
   "enable_piggybank_save": true,
   "enable_piggybank_reload": true,
   "piggybank_max_weight": 0.30,
@@ -37,15 +52,25 @@
   "piggybank_reload_ratio": 0.25,
   "piggybank_reload_cooldown_days": 5,
   "rebalance_pe_threshold": 75.0,
-  "rebalance_weight_threshold": 0.25,
+  "rebalance_weight_threshold": 0.35,
+  "rebalance_overweight_min_pe": 50.0,
+  "rebalance_overweight_min_bias_pct": 5.0,
   "rebalance_trim_ratio": 0.20,
   "rebalance_cooldown_days": 15,
   "rebalance_min_holding_val": 1000.0,
   "rebalance_min_hold_days": 7,
   "rebalance_min_sell_amount": 100.0,
+  "high_redeem_fee_threshold": 0.001,
+  "high_redeem_fee_pe_buffer": 5.0,
+  "high_redeem_fee_bias_buffer": 2.0,
+  "enable_falling_knife_cooldown": true,
+  "knife_cooldown_streak_days": 3,
+  "knife_cooldown_min_drop_pct": 2.0,
+  "enable_us_tier3_cleanup_hint": true,
+  "default_buy_fee_rate": 0.0012,
   "us_basket_core_cap_threshold": 100.0,
   "us_quota_probe_interval_sec": 0.25,
   "backtest_years": 3,
   "ma_window": 60,
-  "plain_summary": "9只跨市场资产+超短债存钱罐，单日封顶300元：宽基越跌买越重（1x/1.5x/2x），顺手配黄金+国债稳盘（30%~40%）；全贵时照常存100元进超短债攒弹药，大跌自动免手续费抽弹药抄底，涨贵了卖两成落袋轮动。"
+  "plain_summary": "9只跨市场资产+超短债存钱罐，单日封顶300元：低估越跌买越重（1x/1.5x/2x）并带连跌减速带；单只≤25%、创业板+科创50合计≤35%防扎堆，美股低配自动留位；黄金与利率债各15%均衡打底；只在回到中性以上且划算时才减仓，绝不在便宜地板价强卖。"
 }

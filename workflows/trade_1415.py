@@ -2,8 +2,11 @@
 
 import json
 import os
+import subprocess
+import sys
 import urllib.request
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.benchmark import run_or_load_backtest
@@ -21,11 +24,16 @@ from core.broker_ths import (
 )
 from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds, track_all_codes, us_basket_track
 from core.dashboard_builder import build_and_write_outputs
-from core.data_provider import create_data_client, sync_incremental
+from core.data_provider import create_data_client, fetch_eastmoney_intraday_snapshots, sync_incremental
 from core.notifier import send_wechat_notice
 from core.store import Store
 from core.strategy import compute_fund_metrics, evaluate_day
-from core.us_quota import plan_us_basket_sells, probe_us_quota_pool
+from core.us_quota import evaluate_us_tier3_cleanup, plan_us_basket_sells, probe_us_quota_pool
+
+
+def _maybe_sync_public_dashboard(local: Dict[str, Any], dash_path: Optional[Path], mode: str) -> Dict[str, Any]:
+    """Optional public dashboard sync hook (disabled by default in public OSS edition)."""
+    return {"triggered": False, "reason": "optional hook disabled in OSS"}
 
 
 def _notify_writer_conversation(conversation_id: str, report_path: str, trade_date: str, headline: str) -> Dict[str, Any]:
@@ -127,13 +135,25 @@ def run_trade_pipeline(
 
         eval_date = today_str if today_str in ref_dates else ref_dates[-1]
 
-        # Intraday index snapshot (14:15 real-time context for equity tracks)
+        # Intraday index/ETF snapshots (Fuyao primary + Eastmoney batch supplement for dividend/gold/bond)
         idx_codes = [f["index_thscode"] for f in funds if f.get("index_thscode")]
         snapshots: Dict[str, Dict[str, Any]] = {}
         try:
             snapshots = client.fetch_index_snapshots(idx_codes)
         except Exception:
             snapshots = {}
+
+        missing_em_secids = [
+            f["eastmoney_secid"]
+            for f in funds
+            if f.get("eastmoney_secid") and not (f.get("index_thscode") and f["index_thscode"] in snapshots)
+        ]
+        em_snapshots: Dict[str, Dict[str, Any]] = {}
+        if missing_em_secids:
+            try:
+                em_snapshots = fetch_eastmoney_intraday_snapshots(missing_em_secids)
+            except Exception:
+                em_snapshots = {}
 
         # Use cached subaccount_id & T+1 holdings (populated by 13:55 precheck & 09:00 reconcile)
         # to eliminate redundant serial aijijin subprocess cold starts at 14:15.
@@ -183,7 +203,9 @@ def run_trade_pipeline(
                     raise BrokerError(err_msg) from exc
                 live_holdings = list(cached_holdings) if cached_holdings is not None else []
 
-        if not effective_dry_run:
+        # Refresh non-terminal prior-day orders whenever broker holdings were refreshed (read-only trade detail)
+        # so cached_holdings never advances ahead of orders table and causes temporary in-transit double-counting.
+        if live_holdings or not effective_dry_run:
             try:
                 pending_prev = [
                     o for o in store.list_pending_orders() if o.get("trade_date") != today_str
@@ -197,6 +219,7 @@ def run_trade_pipeline(
 
         holdings_val: Dict[str, float] = {}
         holdings_by_code: Dict[str, float] = {}
+        profit_pct_by_code: Dict[str, float] = {}
         us_track = us_basket_track(pool) or {}
         us_primary_ths = (us_track.get("primary") or {}).get("thscode") or "050025.OF"
         us_member_codes = set(track_all_codes(us_track)) if us_track else set()
@@ -204,6 +227,10 @@ def run_trade_pipeline(
             amt_h = float(h.get("total_amount") or h.get("market_value") or 0.0)
             c6 = str(h.get("code") or str(h.get("thscode") or "").split(".")[0]).strip()
             holdings_by_code[c6] = holdings_by_code.get(c6, 0.0) + amt_h
+            mv_h = float(h.get("market_value") or 0.0)
+            pnl_h = float(h.get("profit") or 0.0)
+            if mv_h - pnl_h > 0:
+                profit_pct_by_code[c6] = round(pnl_h / (mv_h - pnl_h) * 100.0, 2)
             # Merge all US sub-fund holdings into the sp500 anchor thscode so 25% cap & rebalance evaluate combined US weight
             if c6 in us_member_codes:
                 holdings_val[us_primary_ths] = round(holdings_val.get(us_primary_ths, 0.0) + amt_h, 2)
@@ -252,9 +279,12 @@ def run_trade_pipeline(
         for f in funds:
             c = f["thscode"]
             idx_c = f.get("index_thscode")
+            em_sec = f.get("eastmoney_secid")
             intraday_pct = None
             if idx_c and idx_c in snapshots:
                 intraday_pct = snapshots[idx_c].get("price_change_ratio_pct")
+            elif em_sec and em_sec in em_snapshots:
+                intraday_pct = em_snapshots[em_sec].get("price_change_ratio_pct")
             f_dates = sorted(navs[c].keys())
             f_eligible_dates = [d for d in f_dates if d <= eval_date]
             f_target_date = f_eligible_dates[-1] if f_eligible_dates else eval_date
@@ -366,6 +396,27 @@ def run_trade_pipeline(
             trading_dates=ref_dates,
         )
 
+        recent_buy_ctx = store.recent_equity_buy_context(
+            nav_series_by_code=navs,
+            ref_dates=ref_dates,
+            as_of_date=today_str,
+            unit_amount=float(strategy_cfg.get("unit_amount", 100.0)),
+            us_member_codes=us_member_codes,
+            us_anchor_thscode=us_primary_ths,
+        )
+
+        us_t3_hints: List[Dict[str, Any]] = []
+        if bool(strategy_cfg.get("enable_us_tier3_cleanup_hint", True)) and us_track.get("tiers"):
+            us_t3_hints = evaluate_us_tier3_cleanup(
+                holdings_by_code=holdings_by_code,
+                quota_monitor=us_quota_monitor,
+                pool=pool,
+                eligible_sell_by_code=us_sub_eligible or None,
+                fee_rates_by_code=us_sub_fee_rates or None,
+                profit_pct_by_code=profit_pct_by_code,
+                cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+            )
+
         decision = evaluate_day(
             trade_date=today_str,
             funds=funds,
@@ -377,6 +428,8 @@ def run_trade_pipeline(
             eligible_sell_value=eligible_sell_val or None,
             expected_sell_fee_rates=expected_sell_fee_rates or None,
             us_quota_monitor=us_quota_monitor,
+            recent_buy_context=recent_buy_ctx,
+            us_tier3_cleanup_hints=us_t3_hints,
         )
         decision["eval_data_date"] = eval_date
 
@@ -582,6 +635,8 @@ def run_trade_pipeline(
             mode=mode,
         )
 
+        public_sync_res = _maybe_sync_public_dashboard(local, out_paths.get("dashboard"), mode)
+
         if not effective_dry_run:
             send_wechat_notice(
                 f"【14:18 实盘完成】{decision['headline']}",
@@ -608,5 +663,6 @@ def run_trade_pipeline(
             "decision": decision,
             "order_results": order_results,
             "outputs": {k: str(v) for k, v in out_paths.items()},
+            "public_dashboard_sync": public_sync_res,
             "writer_handoff": writer_res,
         }

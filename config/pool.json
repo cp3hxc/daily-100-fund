@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "benchmark_primary": {
     "code": "460300",
     "thscode": "460300.OF",
@@ -10,7 +10,9 @@
       "track_id": "hs300",
       "track_name": "沪深300",
       "asset_class": "equity",
+      "style_group": "cn_core",
       "index_thscode": "000300.SH",
+      "eastmoney_secid": "1.000300",
       "primary": {
         "code": "460300",
         "thscode": "460300.OF",
@@ -20,6 +22,7 @@
         "min_add": 100,
         "risk_level": 3,
         "has_pe5y": true,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 3,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -55,7 +58,9 @@
       "track_id": "zz500",
       "track_name": "中证500",
       "asset_class": "equity",
+      "style_group": "cn_core",
       "index_thscode": "000905.SH",
+      "eastmoney_secid": "1.000905",
       "primary": {
         "code": "001052",
         "thscode": "001052.OF",
@@ -65,6 +70,7 @@
         "min_add": 100,
         "risk_level": 3,
         "has_pe5y": true,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 3,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -99,7 +105,9 @@
       "track_id": "cyb",
       "track_name": "创业板指",
       "asset_class": "equity",
+      "style_group": "cn_growth",
       "index_thscode": "399006.SZ",
+      "eastmoney_secid": "0.399006",
       "primary": {
         "code": "110026",
         "thscode": "110026.OF",
@@ -109,6 +117,7 @@
         "min_add": 100,
         "risk_level": 4,
         "has_pe5y": true,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 2,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -144,7 +153,9 @@
       "track_id": "kc50",
       "track_name": "科创50",
       "asset_class": "equity",
+      "style_group": "cn_growth",
       "index_thscode": "000688.SH",
+      "eastmoney_secid": "1.000688",
       "primary": {
         "code": "011614",
         "thscode": "011614.OF",
@@ -154,6 +165,7 @@
         "min_add": 100,
         "risk_level": 4,
         "has_pe5y": false,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 3,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -189,7 +201,9 @@
       "track_id": "dividend",
       "track_name": "中证红利",
       "asset_class": "equity",
+      "style_group": "cn_core",
       "index_thscode": null,
+      "eastmoney_secid": "1.000922",
       "primary": {
         "code": "012643",
         "thscode": "012643.OF",
@@ -199,6 +213,7 @@
         "min_add": 100,
         "risk_level": 4,
         "has_pe5y": true,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 2,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -232,8 +247,10 @@
       "track_id": "sp500",
       "track_name": "美股宽基",
       "asset_class": "equity",
+      "style_group": "us_equity",
       "basket_mode": "tiered_us",
       "index_thscode": null,
+      "eastmoney_secid": null,
       "buy_bias_override": 0.0,
       "strong_bias_override": -4.0,
       "rebalance_bias_override": 8.0,
@@ -246,6 +263,7 @@
         "min_add": 100,
         "risk_level": 4,
         "has_pe5y": false,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 4,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -522,7 +540,9 @@
       "track_id": "gold",
       "track_name": "黄金",
       "asset_class": "gold",
+      "style_group": "defensive",
       "index_thscode": null,
+      "eastmoney_secid": "0.159937",
       "primary": {
         "code": "002610",
         "thscode": "002610.OF",
@@ -532,6 +552,7 @@
         "min_add": 100,
         "risk_level": 3,
         "has_pe5y": false,
+        "buy_fee_rate": 0.0012,
         "redeem_settle_days": 2,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -567,7 +588,9 @@
       "track_id": "bond",
       "track_name": "利率债",
       "asset_class": "bond",
+      "style_group": "defensive",
       "index_thscode": null,
+      "eastmoney_secid": "1.511260",
       "primary": {
         "code": "003376",
         "thscode": "003376.OF",
@@ -577,6 +600,7 @@
         "min_add": 100,
         "risk_level": 2,
         "has_pe5y": false,
+        "buy_fee_rate": 0.0008,
         "redeem_settle_days": 2,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},
@@ -613,7 +637,9 @@
       "track_id": "short_bond",
       "track_name": "超短债",
       "asset_class": "short_bond",
+      "style_group": "cash_piggybank",
       "index_thscode": null,
+      "eastmoney_secid": null,
       "primary": {
         "code": "070009",
         "thscode": "070009.OF",
@@ -623,6 +649,7 @@
         "min_add": 100,
         "risk_level": 2,
         "has_pe5y": false,
+        "buy_fee_rate": 0.0,
         "redeem_settle_days": 1,
         "redeem_tiers": [
           {"min_days": 0, "max_days": 7, "rate": 0.015},

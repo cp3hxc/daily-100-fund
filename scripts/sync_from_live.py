@@ -32,6 +32,8 @@ VERBATIM_FILES: Tuple[str, ...] = (
     "config/strategy.json",
     "core/config.py",
     "core/fees.py",
+    "core/store.py",
+    "core/benchmark.py",
     "core/us_quota.py",
 )
 
@@ -107,6 +109,10 @@ SCAN_SKIP_DIRS = {".git", "__pycache__", "data", "logs", ".pytest_cache"}
 def _adapt_workflow_for_oss(text: str) -> str:
     """Replace direct FuyaoClient() usage with zero-key create_data_client()."""
     out = text.replace(
+        "from core.data_provider import FuyaoClient, fetch_eastmoney_intraday_snapshots, sync_incremental",
+        "from core.data_provider import create_data_client, fetch_eastmoney_intraday_snapshots, sync_incremental",
+    )
+    out = out.replace(
         "from core.data_provider import FuyaoClient, sync_incremental",
         "from core.data_provider import create_data_client, sync_incremental",
     )
@@ -264,8 +270,8 @@ def _adapt_workflow_for_oss(text: str) -> str:
     )
     # OSS strategy.py: zero-key free mode falls back to 60-day MA when pe5y is None (unless pe5y_anomaly circuit-breaker tripped)
     out = out.replace(
-        '            over_bias = (not use_pe) and m["bias60_pct"] >= f_reb_bias',
-        '            over_bias = ((not use_pe) or (m["pe5y"] is None and not m.get("pe5y_anomaly", False))) and m["bias60_pct"] >= f_reb_bias',
+        '            over_bias = (not use_pe) and m["bias60_pct"] >= eff_bias_th',
+        '            over_bias = ((not use_pe) or (m["pe5y"] is None and not m.get("pe5y_anomaly", False))) and m["bias60_pct"] >= eff_bias_th',
     )
     out = out.replace(
         """        if use_pe:
@@ -287,8 +293,8 @@ def _adapt_workflow_for_oss(text: str) -> str:
         else:""",
     )
     out = out.replace(
-        '        eq_cands.append((rank_score, base_score, m["bias60_pct"], f, m, use_pe, f_buy_b, f_strong_b))',
-        '        eq_cands.append((rank_score, base_score, m["bias60_pct"], f, m, effective_use_pe, f_buy_b, f_strong_b))',
+        '        entry = (rank_score, base_score, m["bias60_pct"], f, m, use_pe, f_buy_b, f_strong_b)',
+        '        entry = (rank_score, base_score, m["bias60_pct"], f, m, effective_use_pe, f_buy_b, f_strong_b)',
     )
     # OSS dashboard_builder.py: show MA-based temperature label in zero-key mode instead of "等待更新"
     out = out.replace(
@@ -313,7 +319,19 @@ def _adapt_workflow_for_oss(text: str) -> str:
             else:
                 temp_label = "偏热 · 严防追高（免费净值）\"""",
     )
-    # OSS trade_1415.py: remove private Antigravity writer hook and add explicit non-trading-day dry-run note
+    # OSS trade_1415.py: remove private Antigravity writer hook & public dashboard sync hook, add explicit non-trading-day dry-run note
+    out = re.sub(
+        r"def _maybe_sync_public_dashboard\(.*?\n\n\ndef _notify_writer_conversation\(",
+        '''def _maybe_sync_public_dashboard(local: Dict[str, Any], dash_path: Optional[Path], mode: str) -> Dict[str, Any]:
+    """Optional public dashboard sync hook (disabled by default in public OSS edition)."""
+    return {"triggered": False, "reason": "optional hook disabled in OSS"}
+
+
+def _notify_writer_conversation(''',
+        out,
+        count=1,
+        flags=re.S,
+    )
     out = re.sub(
         r"def _notify_writer_conversation\(.*?\n\n\ndef run_trade_pipeline\(",
         '''def _notify_writer_conversation(conversation_id: str, report_path: str, trade_date: str, headline: str) -> Dict[str, Any]:

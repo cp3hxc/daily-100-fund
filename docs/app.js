@@ -507,6 +507,12 @@
       ? Number(alloc.gold_bond_pct !== undefined ? alloc.gold_bond_pct : Math.max(0, Number(alloc.defensive_pct || 0) - shortBondPct))
       : targetDef;
     const defPct = hasAlloc ? Number(alloc.defensive_pct || 0) : targetDef;
+    const goldPct = hasAlloc && alloc.gold_pct !== undefined ? Number(alloc.gold_pct) : null;
+    const bondPct = hasAlloc && alloc.bond_pct !== undefined ? Number(alloc.bond_pct) : null;
+    const goldBondLabel =
+      goldPct !== null && bondPct !== null
+        ? `黄金 ${goldPct.toFixed(1)}% · 债 ${bondPct.toFixed(1)}%`
+        : `黄金+国债 ${goldBondPct.toFixed(1)}%`;
     const defOk = !hasAlloc || defPct >= targetDef - 0.5;
 
     const topTrack = disc.max_single_track || null;
@@ -562,7 +568,7 @@
         </div>
         <div class="alloc-legend num">
           <span><i class="legend-dot" style="background:var(--navy)"></i>宽基进攻 ${eqPct.toFixed(1)}%</span>
-          <span><i class="legend-dot" style="background:#D97706"></i>黄金+国债 ${goldBondPct.toFixed(1)}%</span>
+          <span><i class="legend-dot" style="background:#D97706"></i>${goldBondLabel}</span>
           ${shortBondPct > 0 ? `<span><i class="legend-dot" style="background:#0F766E"></i>超短债罐 ${shortBondPct.toFixed(1)}%</span>` : ""}
         </div>
       </div>
@@ -1352,7 +1358,8 @@
     const poolCnt = Number(s.pool_count || data.pool_count || 9);
     const piggyDays = Number(s.piggybank_days || 0);
     const xirrVal = s.strategy_xirr_pct != null ? Number(s.strategy_xirr_pct) : null;
-    const footLeft = `看到提醒我今天攒100 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日历史净值模拟）`;
+    const feeSuffix = s.total_fees != null ? ` · 已扣申赎费 ${Number(s.total_fees).toFixed(0)} 元` : "";
+    const footLeft = `看到提醒我今天攒100 · ${s.start_date || "--"} ~ ${s.end_date || "--"}（${s.trading_days || "--"} 个交易日模拟${feeSuffix}）`;
 
     box.innerHTML = `
       <div class="card-header">

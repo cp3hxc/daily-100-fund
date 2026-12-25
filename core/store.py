@@ -388,6 +388,80 @@ class Store:
                 lots[thscode] = rem
         return lots
 
+    def recent_equity_buy_context(
+        self,
+        nav_series_by_code: Dict[str, Dict[str, float]],
+        ref_dates: List[str],
+        as_of_date: str,
+        unit_amount: float = 100.0,
+        us_member_codes: Optional[set] = None,
+        us_anchor_thscode: str = "050025.OF",
+    ) -> Dict[str, Dict[str, Any]]:
+        """Reconstruct per-fund consecutive high-multiplier buy streaks & last buy NAV from SQLite orders.
+
+        Used by V2.2 falling-knife cooldown so live execution stays 100% consistent with backtest logic.
+        """
+        orders = self.list_orders(limit=2000)
+        us_codes = set(us_member_codes or ())
+        daily_buy_by_code: Dict[str, Dict[str, float]] = {}
+
+        for row in orders:
+            if not self._is_valid_order_row(row):
+                continue
+            if str(row.get("side") or "").upper() != "BUY":
+                continue
+            td = str(row.get("trade_date") or "").strip()
+            if not td or td >= as_of_date:
+                continue
+            c6 = str(row.get("fund_code") or "").split(".")[0].strip()
+            if not c6:
+                continue
+            ths = us_anchor_thscode if c6 in us_codes else f"{c6}.OF"
+            amt = float(row.get("amount") or 0.0)
+            if amt <= 0:
+                continue
+            by_d = daily_buy_by_code.setdefault(ths, {})
+            by_d[td] = round(by_d.get(td, 0.0) + amt, 2)
+
+        # Build trading-day timeline strictly before as_of_date
+        prev_trading_days = [d for d in ref_dates if d < as_of_date]
+        # Include any order trade_dates missing from ref_dates (e.g. today-1 before NAV sync)
+        all_order_dates = {td for by_d in daily_buy_by_code.values() for td in by_d.keys()}
+        timeline = sorted(set(prev_trading_days) | all_order_dates)
+
+        def _nav_on_or_before(ths: str, td: str) -> Optional[float]:
+            nmap = nav_series_by_code.get(ths) or {}
+            if not nmap:
+                return None
+            if td in nmap:
+                return float(nmap[td])
+            le = [d for d in nmap.keys() if d <= td]
+            return float(nmap[max(le)]) if le else None
+
+        high_mult_cut = round(float(unit_amount) * 1.5 - 1e-6, 2)
+        context: Dict[str, Dict[str, Any]] = {}
+        for ths, by_d in daily_buy_by_code.items():
+            if not by_d:
+                continue
+            last_buy_date = max(by_d.keys())
+            if last_buy_date in timeline:
+                days_since = len(timeline) - timeline.index(last_buy_date)
+            else:
+                days_since = 999
+            streak = 0
+            for td in reversed(timeline):
+                if by_d.get(td, 0.0) >= high_mult_cut:
+                    streak += 1
+                else:
+                    break
+            context[ths] = {
+                "high_mult_streak": streak,
+                "last_buy_date": last_buy_date,
+                "days_since_last_buy": days_since,
+                "last_buy_nav": _nav_on_or_before(ths, last_buy_date),
+            }
+        return context
+
     def get_latest_live_curve_point(self) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(
             "SELECT * FROM live_curve ORDER BY trade_date DESC LIMIT 1"
