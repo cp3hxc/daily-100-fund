@@ -89,10 +89,10 @@ class StrategyAndCacheTests(unittest.TestCase):
 
     def test_piggybank_save_when_all_expensive_and_skip_when_full(self):
         m = self._base_metrics(pe=78.0, bias=6.5)
-        # Holdings: equity+defensive high, short_bond = 0 (< 30% cap) -> saves 100 RMB into short_bond piggybank
+        # V3.1 default: enable_piggybank_save is False -> zero deep value means 0 RMB skip (never proactively buys short_bond)
         holdings = {f["thscode"]: 500.0 for f in self.funds}
         holdings["070009.OF"] = 0.0
-        dec_save = evaluate_day(
+        dec_default = evaluate_day(
             trade_date="2026-12-11",
             funds=self.funds,
             metrics_by_code=m,
@@ -100,6 +100,22 @@ class StrategyAndCacheTests(unittest.TestCase):
             last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
+        )
+        self.assertEqual(dec_default["daily_buy_count"], 0)
+        self.assertEqual(dec_default["daily_new_cash"], 0.0)
+        self.assertIn("观望", dec_default["headline"])
+
+        # Explicit opt-in enable_piggybank_save=True still supports piggybank saving & 30% mature cap skip
+        cfg_save = dict(self.cfg)
+        cfg_save["enable_piggybank_save"] = True
+        dec_save = evaluate_day(
+            trade_date="2026-12-11",
+            funds=self.funds,
+            metrics_by_code=m,
+            holdings_value=holdings,
+            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            pending_rebal_cash=0.0,
+            cfg=cfg_save,
         )
         self.assertEqual(dec_save["daily_buy_count"], 1)
         self.assertEqual(dec_save["daily_new_cash"], 100.0)
@@ -117,7 +133,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             holdings_value=holdings_full,
             last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
             pending_rebal_cash=0.0,
-            cfg=self.cfg,
+            cfg=cfg_save,
         )
         self.assertEqual(dec_skip["daily_buy_count"], 0)
         self.assertEqual(dec_skip["daily_new_cash"], 0.0)
@@ -1407,7 +1423,7 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertNotIn("460300", rebal_codes)
         self.assertEqual(rebal_codes.get("012643"), 500.0)
 
-        # Sub-case: when no deep-value track has room, pending cash parks into Bond (003376) if bias <= 1.8% & < 55%
+        # Sub-case: when no deep-value track has room, pending take-profit cash parks into 0-fee short_bond (070009)
         metrics2 = self._base_metrics(pe=60.0, bias=3.0)
         metrics2["003376.OF"]["bias60_pct"] = 0.5
         holdings2 = {"460300.OF": 2000.0, "003376.OF": 2000.0}
@@ -1420,7 +1436,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             pending_rebal_cash=200.0,
             cfg=self.cfg,
         )
-        self.assertEqual({b["code"]: b["amount"] for b in dec2["rebalance_buys"]}.get("003376"), 200.0)
+        self.assertEqual({b["code"]: b["amount"] for b in dec2["rebalance_buys"]}.get("070009"), 200.0)
 
     def test_p05_dashboard_dedupes_us_quota_monitor_and_trade_1415_passes_broker_check_fn(self):
         from workflows import trade_1415
@@ -1615,7 +1631,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             cfg=self.cfg,
         )
         self.assertNotIn("012643", [b["code"] for b in dec_narrow["buys"]])
-        self.assertEqual([b["code"] for b in dec_narrow["buys"]], ["070009"])  # Zero deep value -> piggybank 100
+        self.assertEqual(dec_narrow["buys"], [])  # V3.1: zero deep value -> 0 RMB skip, no proactive short_bond buy
 
         m_wide = self._base_metrics(pe=65.0, bias=1.0)
         m_wide["012643.OF"].update({"bias60_pct": -2.5, "dividend_spread_pct": 2.63})
@@ -1630,7 +1646,9 @@ class StrategyAndCacheTests(unittest.TestCase):
         )
         self.assertIn("012643", [b["code"] for b in dec_wide["buys"]])
 
-        # 2) Simulate actual 2026-12-28 live holdings transition: CYB 1136 (>500 cap), Gold 595 (>400 cap), KC50 588 (legacy)
+        # 2) Simulate actual 2026-12-28 live holdings transition:
+        #    - Normal deep value (CYB bias -5%, Gold bias -3%) is paused by startup cap (500 / 400)
+        #    - Extreme deep value (CYB PE5Y 5.59% & bias -11.96%, Gold bias -6.78%) overrides cap and buys 100 each!
         m_live = self._base_metrics(pe=65.0, bias=0.5)
         m_live["110026.OF"].update({"pe5y": 6.0, "bias60_pct": -5.0})
         m_live["002610.OF"].update({"bias60_pct": -3.0})
@@ -1656,12 +1674,30 @@ class StrategyAndCacheTests(unittest.TestCase):
             legacy_funds=legacy_funds(self.pool),
         )
         buy_codes = [b["code"] for b in dec_live["buys"]]
-        # CYB & Gold paused by cap; KC50 is legacy hold-only; US buys 100 + companion Bond buys 100; ZERO forced sells!
+        # Normal deep value: CYB & Gold paused by cap; KC50 is legacy hold-only; US buys 100 + companion Bond buys 100; ZERO forced sells!
         self.assertNotIn("110026", buy_codes)
         self.assertNotIn("002610", buy_codes)
         self.assertNotIn("011614", buy_codes)
         self.assertEqual(buy_codes, ["050025", "003376"])
         self.assertEqual(dec_live["sells"], [])
+
+        # Extreme deep value override: CYB PE5Y 5.59% & bias -11.96%, Gold bias -6.78% -> overrides cap & buys 100 each + companion Bond 100!
+        m_extreme = self._base_metrics(pe=65.0, bias=0.5)
+        m_extreme["110026.OF"].update({"pe5y": 5.59, "bias60_pct": -11.96})
+        m_extreme["002610.OF"].update({"bias60_pct": -6.78})
+        dec_extreme = evaluate_day(
+            trade_date="2026-12-28",
+            funds=self.funds,
+            metrics_by_code=m_extreme,
+            holdings_value=holdings_live,
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            legacy_funds=legacy_funds(self.pool),
+        )
+        self.assertEqual({b["code"] for b in dec_extreme["buys"]}, {"110026", "002610", "003376"})
+        self.assertEqual(dec_extreme["daily_new_cash"], 300.0)
+        self.assertEqual(dec_extreme["sells"], [])
 
     def test_v30_zero_key_pe_fallback_and_tier3_cleanup_hint(self):
         from core.us_quota import evaluate_us_tier3_cleanup

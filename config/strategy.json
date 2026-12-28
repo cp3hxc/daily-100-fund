@@ -1,5 +1,5 @@
 {
-  "version": "3.0",
+  "version": "3.1",
   "unit_amount": 100.0,
   "max_daily_funds": 3,
   "max_daily_budget": 300.0,
@@ -13,6 +13,9 @@
       "buy_pe5y_lt": 35.0,
       "buy_bias60_le": 2.0,
       "buy_fallback_bias60_le": -3.0,
+      "extreme_override_pe5y_lt": 20.0,
+      "extreme_override_bias60_le": -6.0,
+      "extreme_override_fallback_bias60_le": -8.0,
       "sell_bias60_ge": 10.0,
       "sell_pe5y_ge": 80.0,
       "sell_pe5y_min_bias60": 2.0,
@@ -23,6 +26,8 @@
       "valuation_mode": "dividend_spread_bias60",
       "buy_bias60_le": -1.5,
       "min_dividend_spread_pct": 2.0,
+      "extreme_override_bias60_le": -5.0,
+      "extreme_override_min_spread_pct": 2.5,
       "sell_bias60_ge": 6.0,
       "startup_cap_yuan": 700.0,
       "mature_weight_cap": 0.28
@@ -30,6 +35,7 @@
     "sp500": {
       "valuation_mode": "bias60",
       "buy_bias60_le": -1.0,
+      "extreme_override_bias60_le": -6.0,
       "sell_bias60_ge": 8.0,
       "startup_cap_yuan": 700.0,
       "mature_weight_cap": 0.28
@@ -39,6 +45,9 @@
       "buy_pe5y_lt": 30.0,
       "buy_bias60_le": -3.0,
       "buy_fallback_bias60_le": -5.0,
+      "extreme_override_pe5y_lt": 15.0,
+      "extreme_override_bias60_le": -10.0,
+      "extreme_override_fallback_bias60_le": -10.0,
       "sell_bias60_ge": 10.0,
       "sell_pe5y_ge": 75.0,
       "sell_pe5y_min_bias60": 2.0,
@@ -48,6 +57,7 @@
     "gold": {
       "valuation_mode": "bias60",
       "buy_bias60_le": 0.0,
+      "extreme_override_bias60_le": -5.0,
       "sell_bias60_ge": 8.0,
       "startup_cap_yuan": 400.0,
       "mature_weight_cap": 0.15
@@ -86,7 +96,7 @@
   },
   "enable_overweight_sell": false,
   "enable_bond_switch": false,
-  "enable_piggybank_save": true,
+  "enable_piggybank_save": false,
   "enable_piggybank_reload": true,
   "defensive_target_weight": 0.18,
   "rebalance_trim_ratio": 0.20,
@@ -102,5 +112,5 @@
   "default_buy_fee_rate": 0.0012,
   "backtest_years": 3,
   "ma_window": 60,
-  "plain_summary": "极简6核+超短债零钱罐，单只固定100元、单日封顶300元（无倍投、无步长）：只买真正极度低估资产，到仓位上限只停买绝不强卖；无低估日自动存100元超短债C（满7天0赎回费），遇深跌自动抽30%弹药抄底；仅在真正过热时分批止盈20%。"
+  "plain_summary": "极简6核+超短债止盈蓄水池，单只固定100元、单日封顶300元（无倍投、无步长）：只买真正极度低估资产，平时到仓位上限只停买绝不强卖，跌入超级极度低估深坑时放行继续买100元；超短债不主动用新钱买，仅承接过热止盈卖出的资金，遇深跌再免手续费抽30%抄底；无低估日0元管住手观望。"
 }

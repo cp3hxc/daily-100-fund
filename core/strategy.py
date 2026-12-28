@@ -198,6 +198,56 @@ def _eval_deep_value(
     return False, 999.0, ""
 
 
+def _is_extreme_deep_value(
+    tid: str,
+    m: Dict[str, Any],
+    cfg: Dict[str, Any],
+    use_pe5y: bool = True,
+) -> Tuple[bool, str]:
+    """Check whether an asset has fallen into extreme deep value where cap override (+100 RMB) is allowed."""
+    rule = _track_rule(tid, cfg)
+    mode = str(rule.get("valuation_mode") or ("pe5y" if use_pe5y else "bias60"))
+    bias = float(m.get("bias60_pct") or 0.0)
+    pe = m.get("pe5y")
+    pe_anom = bool(m.get("pe5y_anomaly", False))
+
+    if mode == "pe5y":
+        if pe_anom:
+            return False, ""
+        ex_b = rule.get("extreme_override_bias60_le")
+        ex_pe = rule.get("extreme_override_pe5y_lt")
+        if ex_b is None:
+            return False, ""
+        if use_pe5y and pe is not None and ex_pe is not None:
+            if float(pe) < float(ex_pe) and bias <= float(ex_b):
+                return True, f"PE分位{float(pe):.1f}%<{float(ex_pe):.0f}%且偏离{bias:+.2f}%≤{float(ex_b):+.0f}%"
+            return False, ""
+        fb_b = rule.get("extreme_override_fallback_bias60_le", ex_b)
+        if fb_b is not None and bias <= float(fb_b):
+            return True, f"偏离{bias:+.2f}%≤{float(fb_b):+.0f}%"
+        return False, ""
+
+    if mode == "dividend_spread_bias60":
+        ex_b = rule.get("extreme_override_bias60_le")
+        if ex_b is None:
+            return False, ""
+        ex_sp = float(rule.get("extreme_override_min_spread_pct", rule.get("min_dividend_spread_pct", 2.0)))
+        sp = m.get("dividend_spread_pct")
+        if sp is not None and float(sp) < ex_sp:
+            return False, ""
+        if bias <= float(ex_b):
+            return True, f"偏离{bias:+.2f}%≤{float(ex_b):+.0f}%"
+        return False, ""
+
+    if mode == "bias60":
+        ex_b = rule.get("extreme_override_bias60_le")
+        if ex_b is not None and bias <= float(ex_b):
+            return True, f"偏离{bias:+.2f}%≤{float(ex_b):+.0f}%"
+        return False, ""
+
+    return False, ""
+
+
 def _valuation_label(
     asset_class: str,
     pe5y: Optional[float],
@@ -446,19 +496,23 @@ def evaluate_day(
 
         capped, cap_reason = _cap_check(tid, holdings_value, total_val)
         if capped:
-            cap_blocked_codes.add(code)
-            cap_blocked.append(
-                {
-                    "thscode": code,
-                    "code": f["code"],
-                    "track_id": tid,
-                    "track_name": f["track_name"],
-                    "current_value": round(float(holdings_value.get(code, 0.0)), 2),
-                    "current_weight_pct": round(weights.get(code, 0.0) * 100.0, 1),
-                    "reason": f"{f['track_name']}{cap_reason}",
-                }
-            )
-            continue
+            ex_ok, ex_note = _is_extreme_deep_value(tid, m, cfg, use_pe5y=bool(f.get("has_pe5y", True)))
+            if ex_ok:
+                deep_reason = f"{deep_reason}（已触超级极度低估破上限线：{ex_note}，放行继续定投100元）"
+            else:
+                cap_blocked_codes.add(code)
+                cap_blocked.append(
+                    {
+                        "thscode": code,
+                        "code": f["code"],
+                        "track_id": tid,
+                        "track_name": f["track_name"],
+                        "current_value": round(float(holdings_value.get(code, 0.0)), 2),
+                        "current_weight_pct": round(weights.get(code, 0.0) * 100.0, 1),
+                        "reason": f"{f['track_name']}{cap_reason}",
+                    }
+                )
+                continue
 
         max_amt = unit
         is_us = f.get("basket_mode") == "tiered_us" or tid == "sp500"
@@ -669,29 +723,47 @@ def evaluate_day(
                 sim_holdings[c] = round(sim_holdings.get(c, 0.0) + unit, 2)
                 sim_total = round(sim_total + unit, 2)
         else:
-            bond_f = f_by_tid.get("bond")
-            if bond_f:
-                bc = bond_f["thscode"]
-                bm = metrics_by_code.get(bc)
-                b_rule = _track_rule("bond", cfg)
-                safe_cap = float(b_rule.get("safe_harbor_max_weight", 0.55))
-                safe_bias = float(b_rule.get("safe_harbor_bias60_le", 1.8))
-                bw = (float(holdings_value.get(bc, 0.0)) / total_val) if total_val > 0 else 0.0
-                if bm and bw < safe_cap and float(bm["bias60_pct"]) <= safe_bias:
-                    deploy_amt = round(rebal_units * unit, 2)
-                    alloc_map[bc] = {
-                        "thscode": bc,
-                        "code": bond_f["code"],
-                        "name": bond_f["name"],
-                        "track_id": "bond",
-                        "track_name": bond_f["track_name"],
-                        "asset_class": "bond",
-                        "amount": deploy_amt,
-                        "multiplier": 1.0,
-                        "is_piggybank": False,
-                        "source": "rebalance_rotation",
-                        "reason": f"今日无极度低估资产，将已到账的止盈资金 {int(deploy_amt)} 元暂存利率债避风港",
-                    }
+            # Zero-deep-value day: park settled take-profit proceeds into 0-fee short-bond piggybank first
+            if sb_fund:
+                sbc = sb_fund["thscode"]
+                deploy_amt = round(rebal_units * unit, 2)
+                alloc_map[sbc] = {
+                    "thscode": sbc,
+                    "code": sb_fund["code"],
+                    "name": sb_fund["name"],
+                    "track_id": "short_bond",
+                    "track_name": sb_fund["track_name"],
+                    "asset_class": "short_bond",
+                    "amount": deploy_amt,
+                    "multiplier": 1.0,
+                    "is_piggybank": True,
+                    "source": "rebalance_rotation",
+                    "reason": f"今日无极度低估资产，将过热止盈到账的 {int(deploy_amt)} 元转入超短债蓄水池（0申购费、满7天0赎回费），等深跌再抽弹药抄底",
+                }
+            else:
+                bond_f = f_by_tid.get("bond")
+                if bond_f:
+                    bc = bond_f["thscode"]
+                    bm = metrics_by_code.get(bc)
+                    b_rule = _track_rule("bond", cfg)
+                    safe_cap = float(b_rule.get("safe_harbor_max_weight", 0.55))
+                    safe_bias = float(b_rule.get("safe_harbor_bias60_le", 1.8))
+                    bw = (float(holdings_value.get(bc, 0.0)) / total_val) if total_val > 0 else 0.0
+                    if bm and bw < safe_cap and float(bm["bias60_pct"]) <= safe_bias:
+                        deploy_amt = round(rebal_units * unit, 2)
+                        alloc_map[bc] = {
+                            "thscode": bc,
+                            "code": bond_f["code"],
+                            "name": bond_f["name"],
+                            "track_id": "bond",
+                            "track_name": bond_f["track_name"],
+                            "asset_class": "bond",
+                            "amount": deploy_amt,
+                            "multiplier": 1.0,
+                            "is_piggybank": False,
+                            "source": "rebalance_rotation",
+                            "reason": f"今日无极度低估资产，将已到账的止盈资金 {int(deploy_amt)} 元暂存利率债避风港",
+                        }
         rebalance_buys = list(alloc_map.values())
 
     # --- 6. FULL 7-ASSET BOARD, ALERTS & PLAIN-LANGUAGE HEADLINE ---
@@ -789,7 +861,10 @@ def evaluate_day(
     rebal_cash_used = round(sum(float(b["amount"]) for b in rebalance_buys), 2)
 
     if len(buys) == 0 and not sells and not rebalance_buys:
-        headline = "今日全池无极度低估标的且零钱罐已满，0 元管住手观望"
+        if bool(cfg.get("enable_piggybank_save", False)):
+            headline = "今日全池无极度低估标的且零钱罐已满，0 元管住手观望"
+        else:
+            headline = "今日全池无极度低估标的，0 元管住手观望（超短债仅承接止盈资金，不主动买）"
     elif len(buys) == 1 and buys[0].get("is_piggybank"):
         headline = f"今日无极度低估标的，照常存 {int(daily_new_cash)} 元进超短债零钱罐攒弹药"
     elif buys:
