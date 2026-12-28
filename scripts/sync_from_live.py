@@ -109,6 +109,10 @@ SCAN_SKIP_DIRS = {".git", "__pycache__", "data", "logs", ".pytest_cache"}
 def _adapt_workflow_for_oss(text: str) -> str:
     """Replace direct FuyaoClient() usage with zero-key create_data_client()."""
     out = text.replace(
+        "from core.data_provider import FuyaoClient, fetch_dividend_spread_snapshot, fetch_eastmoney_intraday_snapshots, sync_incremental",
+        "from core.data_provider import create_data_client, fetch_dividend_spread_snapshot, fetch_eastmoney_intraday_snapshots, sync_incremental",
+    )
+    out = out.replace(
         "from core.data_provider import FuyaoClient, fetch_eastmoney_intraday_snapshots, sync_incremental",
         "from core.data_provider import create_data_client, fetch_eastmoney_intraday_snapshots, sync_incremental",
     )
@@ -132,6 +136,7 @@ def _adapt_workflow_for_oss(text: str) -> str:
                     unit_amount=float(strategy_cfg.get("unit_amount", 100.0)),
                     us_quota_monitor=us_quota_monitor,
                     cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                    allow_us_tier3_buy=allow_us_t3,
                 )""",
         """                resolved_buys, quota_fallback_notes = resolve_buy_orders_with_backups(
                     all_buys,
@@ -140,6 +145,7 @@ def _adapt_workflow_for_oss(text: str) -> str:
                     preflight_fn=((lambda _c, _a: {"ok": True, "dry_run": True}) if effective_dry_run else None),
                     us_quota_monitor=us_quota_monitor,
                     cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                    allow_us_tier3_buy=allow_us_t3,
                 )""",
     )
     out = out.replace(

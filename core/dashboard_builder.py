@@ -112,6 +112,7 @@ def _reconcile_current_pool_board(
     )
     ma_window = int(strategy_cfg.get("ma_window", 60))
     jump_alert = float(strategy_cfg.get("pe5y_jump_alert_pct", 15.0))
+    div_snap = (latest_decision or {}).get("dividend_spread_snapshot") or store.get_meta("dividend_spread_snapshot") or {}
 
     rebuilt: List[Dict[str, Any]] = []
     for f in funds:
@@ -121,6 +122,7 @@ def _reconcile_current_pool_board(
         f_dates = sorted(navs.get(thscode, {}).keys())
         f_eligible = [d for d in f_dates if d <= eval_date]
         f_target = f_eligible[-1] if f_eligible else (f_dates[-1] if f_dates else eval_date)
+        sp_val = div_snap.get("spread_pct") if f.get("track_id") == "dividend" else None
 
         if f_dates and f_target in navs[thscode]:
             intraday_pct = old_row.get("intraday_pct") if old_row else None
@@ -133,6 +135,7 @@ def _reconcile_current_pool_board(
                 intraday_pct=intraday_pct,
                 use_pe5y=bool(f.get("has_pe5y", True)),
                 pe5y_jump_alert=jump_alert,
+                dividend_spread_pct=sp_val,
             )
             status_label = _valuation_label(
                 f["asset_class"],
@@ -141,6 +144,7 @@ def _reconcile_current_pool_board(
                 strategy_cfg,
                 use_pe5y=bool(f.get("has_pe5y", True)),
                 fund=f,
+                dividend_spread_pct=m.get("dividend_spread_pct"),
             )
         elif old_row:
             m = {
@@ -188,11 +192,14 @@ def _reconcile_current_pool_board(
                 "track_id": f.get("track_id", ""),
                 "track_name": f["track_name"],
                 "asset_class": f["asset_class"],
-                "nav": m.get("nav"),
+                "valuation_mode": f.get("valuation_mode", ""),
+                "nav": m.get("last_nav", m.get("nav")),
                 "pe5y": m.get("pe5y"),
                 "bias60_pct": m.get("bias60_pct"),
+                "dividend_spread_pct": m.get("dividend_spread_pct"),
                 "intraday_pct": m.get("intraday_pct"),
                 "intraday_blocked": intraday_blocked,
+                "cap_blocked": bool(old_row.get("cap_blocked")) if old_row else False,
                 "pe5y_jump_alert": bool(m.get("pe5y_jump_alert")),
                 "status_label": status_label,
                 "today_action": today_action,
@@ -251,7 +258,7 @@ def _compute_market_pulse(board: List[Dict[str, Any]], date_str: str) -> Dict[st
 
 def _track_asset_class_map(pool: Dict[str, Any]) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
-    for track in pool.get("tracks", []):
+    for track in list(pool.get("tracks") or []) + list(pool.get("legacy_tracks") or []):
         ac = track.get("asset_class", "equity")
         primary = track.get("primary") or {}
         if primary.get("code"):
@@ -294,7 +301,7 @@ INDEX_TRACK_FALLBACK = {
 
 def _track_name_map(pool: Dict[str, Any]) -> Dict[str, str]:
     mapping: Dict[str, str] = dict(INDEX_TRACK_FALLBACK)
-    for track in pool.get("tracks", []):
+    for track in list(pool.get("tracks") or []) + list(pool.get("legacy_tracks") or []):
         t_name = str(track.get("track_name") or "").strip()
         if not t_name:
             continue
@@ -312,7 +319,7 @@ def _track_name_map(pool: Dict[str, Any]) -> Dict[str, str]:
 
 def _track_id_map(pool: Dict[str, Any]) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
-    for track in pool.get("tracks", []):
+    for track in list(pool.get("tracks") or []) + list(pool.get("legacy_tracks") or []):
         tid = str(track.get("track_id") or "").strip()
         if not tid:
             continue
@@ -361,9 +368,10 @@ def _build_holdings_grouped(
     """Aggregate holdings and in-transit buys by track (merging US basket sub-funds into 1 expandable row)."""
     tid_map = _track_id_map(pool)
     tier_map = _tier_meta_map(pool)
+    legacy_tids = {str(tr.get("track_id") or "") for tr in (pool.get("legacy_tracks") or []) if tr.get("track_id")}
     primary_by_tid = {
         str(tr.get("track_id") or ""): str((tr.get("primary") or {}).get("code") or "")
-        for tr in pool.get("tracks", [])
+        for tr in list(pool.get("tracks") or []) + list(pool.get("legacy_tracks") or [])
     }
 
     transit_by_code: Dict[str, Dict[str, Any]] = {}
@@ -472,6 +480,7 @@ def _build_holdings_grouped(
                 "code": anchor_code if is_basket else children[0]["code"],
                 "short_name": f"{tname}（拼盘）" if is_basket else children[0]["short_name"],
                 "asset_class": ac,
+                "is_legacy": tid in legacy_tids,
                 "market_value": sum_mv,
                 "in_transit_buy": sum_tr,
                 "total_amount": sum_tot,
@@ -1035,6 +1044,7 @@ def build_and_write_outputs(
     risk_summary = {
         "valuation_alerts": (latest_decision or {}).get("valuation_alerts") or [],
         "intraday_blocked": (latest_decision or {}).get("intraday_blocked") or [],
+        "cap_blocked": (latest_decision or {}).get("cap_blocked") or [],
         "style_bucket_blocked": (latest_decision or {}).get("style_bucket_blocked") or [],
         "cooldown_stepdowns": (latest_decision or {}).get("cooldown_stepdowns") or [],
         "us_tier3_cleanup_hints": (latest_decision or {}).get("us_tier3_cleanup_hints") or [],
@@ -1042,11 +1052,16 @@ def build_and_write_outputs(
         "generated_at": generated_at,
         "latest_curve_date": live_curve[-1]["trade_date"] if live_curve else None,
     }
+    dividend_spread_snapshot = (
+        (latest_decision or {}).get("dividend_spread_snapshot")
+        or store.get_meta("dividend_spread_snapshot")
+        or None
+    )
 
     payload = {
         "generated_at": generated_at,
         "mode": mode,
-        "strategy_version": str(strategy_cfg.get("version", "2.2")),
+        "strategy_version": str(strategy_cfg.get("version", "3.0")),
         "pool_count": len(funds),
         "rules_summary": strategy_cfg.get("plain_summary", ""),
         "unit_amount": strategy_cfg.get("unit_amount", 100.0),
@@ -1054,6 +1069,7 @@ def build_and_write_outputs(
         "max_daily_budget": strategy_cfg.get("max_daily_budget", 300.0),
         "market_pulse": market_pulse,
         "us_quota_monitor": us_quota_monitor,
+        "dividend_spread_snapshot": dividend_spread_snapshot,
         "allocation": allocation,
         "discipline": discipline,
         "risk_summary": risk_summary,
@@ -1142,9 +1158,11 @@ def build_and_write_outputs(
             "buys": latest_decision["buys"],
             "rebalance_buys": latest_decision["rebalance_buys"],
             "sells": latest_decision["sells"],
+            "cap_blocked": latest_decision.get("cap_blocked") or [],
             "style_bucket_blocked": latest_decision.get("style_bucket_blocked") or [],
             "cooldown_stepdowns": latest_decision.get("cooldown_stepdowns") or [],
             "us_tier3_cleanup_hints": latest_decision.get("us_tier3_cleanup_hints") or [],
+            "dividend_spread_snapshot": dividend_spread_snapshot,
             "board": latest_decision["board"],
             "us_quota_monitor": us_quota_monitor,
             "holdings_grouped": holdings_grouped,

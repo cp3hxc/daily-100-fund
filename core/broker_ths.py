@@ -305,6 +305,7 @@ def resolve_buy_orders_with_backups(
     preflight_fn=None,
     us_quota_monitor: Optional[Dict[str, Any]] = None,
     cap_threshold: float = 100.0,
+    allow_us_tier3_buy: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Resolve planned buy orders against live subscribe limits (especially QDII quotas):
@@ -340,7 +341,7 @@ def resolve_buy_orders_with_backups(
         planned_amt = float(b["amount"])
         track = tracks_by_primary.get(orig_code) or {}
 
-        # Tiered US equity basket resolution (V2.1)
+        # Tiered US equity basket resolution (V3.0: pure Tier 1+2 core unless allow_us_tier3_buy=True)
         if track.get("basket_mode") == "tiered_us" and track.get("tiers") and us_quota_monitor is not None:
             legs, b_meta = plan_us_basket_buys(
                 target_amount=planned_amt,
@@ -348,6 +349,7 @@ def resolve_buy_orders_with_backups(
                 pool=pool,
                 preflight_fn=pf_check,
                 cap_threshold=cap_threshold,
+                allow_tier3_buy=allow_us_tier3_buy,
             )
             if legs:
                 for lg in legs:

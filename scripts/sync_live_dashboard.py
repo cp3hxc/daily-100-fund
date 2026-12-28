@@ -39,6 +39,7 @@ ALLOWED_TOP_KEYS = {
     "max_daily_funds",
     "market_pulse",
     "us_quota_monitor",
+    "dividend_spread_snapshot",
     "allocation",
     "discipline",
     "risk_summary",

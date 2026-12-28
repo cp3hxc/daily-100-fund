@@ -58,7 +58,7 @@
   const CARD_LABELS = {
     "card-daily-poster": "发车战报",
     "card-discipline": "攻防仓位与策略纪律",
-    "card-radar": "9 大资产估值水位",
+    "card-radar": "资产估值水位",
     "card-calendar": "实盘盈亏与发车日历",
     "card-returns": "实盘投资收益",
     "card-perf": "近 3 年历史回测",
@@ -148,20 +148,11 @@
     if (item.is_piggybank || item.asset_class === "short_bond") {
       return { text: "存钱罐", cls: "is-piggy" };
     }
-    if (item.asset_class === "gold" || item.asset_class === "bond") {
+    if (item.asset_class === "bond") {
       return { text: "底仓", cls: "is-def" };
     }
-    const mult = Number(item.multiplier || 1);
-    if (mult >= 2) {
-      return { text: "2x 黄金坑", cls: "is-cheap" };
-    }
-    if (mult >= 1.5) {
-      return { text: "1.5x 加码", cls: "is-cheap" };
-    }
-    if (bInfo && bInfo.pe5y !== null && bInfo.pe5y !== undefined) {
-      const pe = Number(bInfo.pe5y);
-      if (pe < 35) return { text: "低位", cls: "is-cheap" };
-      if (pe < 50) return { text: "偏低", cls: "is-cheap" };
+    if (bInfo && bInfo.status_label === "很便宜") {
+      return { text: "极度低估", cls: "is-cheap" };
     }
     return { text: "低吸", cls: "is-cheap" };
   }
@@ -607,10 +598,12 @@
     const isPiggySave = action.includes("存入");
     const isReload = action.includes("抽弹药");
     const isBuy = action.includes("买入") || isPiggySave;
-    const isSell = action.includes("减仓") || isReload;
+    const isSell = action.includes("减仓") || action.includes("止盈") || isReload;
+    const isCapped = Boolean(row.cap_blocked) || action.includes("满额停买");
     const isBlocked = Boolean(row.intraday_blocked) || action.includes("急拉");
 
     const bias = Number(row.bias60_pct || 0);
+    const tid = String(row.track_id || "");
     let dotPct = 50;
     let ticksHtml = "";
     let trackCls = isDefensive ? "is-defensive" : "";
@@ -618,44 +611,45 @@
     if (isShortBond) {
       dotPct = 50;
       trackCls = "is-piggy";
-      ticksHtml = `<span class="thermo-tick" style="left:50%" title="稳健存钱罐 · 全贵存100 / 深跌抽25%弹药"></span>`;
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="零钱罐 · 无低估存100 / 深跌抽30%弹药"></span>`;
     } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
       const pe = Number(row.pe5y);
       dotPct = Math.max(3, Math.min(97, pe));
+      const buyTick = tid === "cyb" ? 30 : 35;
+      const sellTick = tid === "cyb" ? 75 : 80;
       ticksHtml = `
-        <span class="thermo-tick" style="left:20%" title="20% 深度低估 (2x)"></span>
-        <span class="thermo-tick" style="left:35%" title="35% 中度低估 (1.5x)"></span>
-        <span class="thermo-tick" style="left:50%" title="50% 低估起买线 (1x)"></span>
-        <span class="thermo-tick" style="left:75%" title="75% 偏贵止盈线"></span>
+        <span class="thermo-tick" style="left:${buyTick}%" title="${buyTick}% 极度低估线"></span>
+        <span class="thermo-tick" style="left:${sellTick}%" title="${sellTick}% 过热止盈线"></span>
       `;
-    } else if (!isDefensive && (row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500")) {
-      // Scale [-10%, +10%]: -4% -> 30%, 0% -> 50%, +8% -> 90%
-      dotPct = Math.max(4, Math.min(96, ((bias + 10) / 20) * 100));
+    } else if (tid === "dividend") {
+      // Scale [-6%, +8%]: -1.5% -> 32.1%, +6% -> 85.7%
+      dotPct = Math.max(4, Math.min(96, ((bias + 6) / 14) * 100));
       ticksHtml = `
-        <span class="thermo-tick" style="left:30%" title="-4% 美股深度低估 (1.5x)"></span>
-        <span class="thermo-tick" style="left:50%" title="0% 美股宽基60日均线低估起买"></span>
-        <span class="thermo-tick" style="left:90%" title="+8% 美股偏贵止盈线"></span>
+        <span class="thermo-tick" style="left:32.1%" title="-1.5% 红利低估买入线（且股债利差≥2%）"></span>
+        <span class="thermo-tick" style="left:85.7%" title="+6% 红利过热止盈线"></span>
       `;
-    } else if (!isDefensive) {
-      // STAR 50 / MA60 equity scale [-12%, +12%]: -10% -> 8.3%, -6% -> 25%, -3% -> 37.5%, +10% -> 91.7%
-      dotPct = Math.max(4, Math.min(96, ((bias + 12) / 24) * 100));
+    } else if (tid === "sp500" || row.track_name === "美股宽基") {
+      // Scale [-8%, +10%]: -1% -> 38.9%, +8% -> 88.9%
+      dotPct = Math.max(4, Math.min(96, ((bias + 8) / 18) * 100));
       ticksHtml = `
-        <span class="thermo-tick" style="left:25%" title="-6% 深度低估 (1.5x)"></span>
-        <span class="thermo-tick" style="left:37.5%" title="-3% 低估起买线"></span>
-        <span class="thermo-tick" style="left:50%" title="0% 60日均线"></span>
-        <span class="thermo-tick" style="left:91.7%" title="+10% 偏贵止盈线"></span>
+        <span class="thermo-tick" style="left:38.9%" title="-1% 美股宽基极度低估起买线"></span>
+        <span class="thermo-tick" style="left:88.9%" title="+8% 美股过热止盈线"></span>
       `;
     } else if (row.asset_class === "gold") {
       // Gold scale [-8%, +12%]: 0% -> 40%, +8% -> 80%
       dotPct = Math.max(4, Math.min(96, ((bias + 8) / 20) * 100));
       ticksHtml = `
-        <span class="thermo-tick" style="left:40%" title="0% 60日均线"></span>
-        <span class="thermo-tick" style="left:80%" title="+8% 黄金超涨止盈线"></span>
+        <span class="thermo-tick" style="left:40%" title="0% 黄金回踩60日均线低估买入"></span>
+        <span class="thermo-tick" style="left:80%" title="+8% 黄金过热止盈线"></span>
       `;
-    } else {
+    } else if (row.asset_class === "bond") {
       // Policy bond scale [-4%, +4%]: 0% -> 50%
       dotPct = Math.max(4, Math.min(96, ((bias + 4) / 8) * 100));
-      ticksHtml = `<span class="thermo-tick" style="left:50%" title="0% 60日均线 · 防守底仓"></span>`;
+      ticksHtml = `<span class="thermo-tick" style="left:50%" title="利率债 · 债仓<18%且偏离≤+1.5%顺带配"></span>`;
+    } else {
+      // Zero-key equity fallback scale [-10%, +12%]
+      dotPct = Math.max(4, Math.min(96, ((bias + 10) / 22) * 100));
+      ticksHtml = `<span class="thermo-tick" style="left:32%" title="60日均线深跌低估线"></span>`;
     }
 
     const st = radarShortStatus(row.status_label);
@@ -665,42 +659,44 @@
       ? "action-pill is-buy"
       : isSell
       ? "action-pill is-sell"
-      : isBlocked
+      : isBlocked || isCapped
       ? "action-pill is-blocked"
       : "action-pill";
     const buyAmt = Number(row.buy_amount || 100);
-    const mult = Number(row.multiplier || 1);
     const legCnt = Number(row.basket_leg_count || 0);
     let pillTxt = "观望";
     if (isPiggySave) {
       pillTxt = `存${buyAmt.toFixed(0)}元`;
     } else if (isBuy) {
-      if (legCnt > 1) {
-        pillTxt = `+${buyAmt.toFixed(0)}元·拼盘${legCnt}只`;
-      } else {
-        pillTxt = mult > 1 ? `+${buyAmt.toFixed(0)}元(${mult}x)` : `+${buyAmt.toFixed(0)}元`;
-      }
+      pillTxt = legCnt > 1 ? `+${buyAmt.toFixed(0)}元·拼${legCnt}只` : `+${buyAmt.toFixed(0)}元`;
     } else if (isReload) {
       pillTxt = action.replace(" ", "");
     } else if (isSell) {
-      pillTxt = "减2成";
+      pillTxt = "止盈2成";
     } else if (isBlocked) {
       pillTxt = "急拉跳过";
+    } else if (isCapped) {
+      pillTxt = "满额停买";
     }
-    const rowCls = isPiggySave ? "is-piggy" : isBuy ? "is-buy" : isSell ? "is-sell" : isBlocked ? "is-blocked" : "";
+    const rowCls = isPiggySave ? "is-piggy" : isBuy ? "is-buy" : isSell ? "is-sell" : (isBlocked || isCapped) ? "is-blocked" : "";
     let metricTxt = "";
     if (isShortBond) {
-      metricTxt = `全贵存100 · 深跌抽25%`;
-    } else if (!isDefensive && row.pe5y !== null && row.pe5y !== undefined) {
-      metricTxt = `PE分位 ${Number(row.pe5y).toFixed(1)}% · <50%低估`;
-    } else if (!isDefensive && (row.track_id === "sp500" || row.track_name === "美股宽基" || row.track_name === "标普500")) {
-      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤0%低估`;
-    } else if (!isDefensive) {
-      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤-3%低估`;
+      metricTxt = `无低估存100 · 深跌抽30%`;
+    } else if (tid === "hs300" && row.pe5y !== null && row.pe5y !== undefined) {
+      metricTxt = `PE分位 ${Number(row.pe5y).toFixed(1)}% · 偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · <35%买`;
+    } else if (tid === "cyb" && row.pe5y !== null && row.pe5y !== undefined) {
+      metricTxt = `PE分位 ${Number(row.pe5y).toFixed(1)}% · 偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · <30%且≤-3%买`;
+    } else if (tid === "dividend") {
+      const spTxt = row.dividend_spread_pct != null ? `股债差 +${Number(row.dividend_spread_pct).toFixed(2)}% · ` : "";
+      metricTxt = `${spTxt}60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤-1.5%买`;
+    } else if (tid === "sp500" || row.track_name === "美股宽基") {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤-1%买（纯核心）`;
     } else if (row.asset_class === "gold") {
-      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≥+8%止盈`;
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · ≤0%买 / ≥+8%止盈`;
+    } else if (row.asset_class === "bond") {
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · 债仓<18%顺带配`;
     } else {
-      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}% · 防守底仓`;
+      metricTxt = `60日偏离 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}%`;
     }
     const jumpHtml = row.pe5y_jump_alert
       ? `<span class="jump-badge workbench-only" title="近5年PE分位单日大幅跳变，发文前请核查口径">跳变核查</span>`
@@ -739,7 +735,7 @@
     const dec = data.latest_decision || {};
     const pulse = data.market_pulse || {};
     const board = dec.board || [];
-    const totalCnt = board.length || Number(data.pool_count || 9);
+    const totalCnt = board.length || Number(data.pool_count || 7);
 
     const equities = board.filter((r) => r.asset_class === "equity");
     const defensives = board.filter((r) => r.asset_class !== "equity");
@@ -750,8 +746,24 @@
 
     const qm = data.us_quota_monitor || dec.us_quota_monitor || null;
     let quotaStripHtml = "";
-    if (qm && qm.summary_line) {
-      const isCapped = qm.mode === "capped_100" || Number(qm.core_avail || 0) < 100;
+    if (qm && (qm.summary_line || qm.core_avail !== undefined)) {
+      const coreAv = Number(qm.core_avail || 0);
+      const t1Av = Number(qm.tier1_avail || 0);
+      const t2Av = Number(qm.tier2_avail || 0);
+      const isV3 = String(data.strategy_version || "").startsWith("3.") || qm.mode === "core_only_v3";
+      const isCapped = coreAv < 100;
+      const badgeTxt = isV3
+        ? coreAv < 10
+          ? "纯核心暂停 · 暂缓美股"
+          : coreAv < 100
+          ? `纯核心限额 · 上限${Math.floor(coreAv / 5) * 5}元`
+          : "纯核心充裕 · 买100即止"
+        : qm.status_badge || (isCapped ? "限额紧张 · 封顶100" : "额度充裕 · 买满即止");
+      const summaryTxt = isV3
+        ? coreAv < 10
+          ? `美股纯核心可用 ${coreAv.toFixed(0)}元（标普${t1Av.toFixed(0)}+纳指${t2Av.toFixed(0)}）｜绝不动用高费等权，今日暂缓美股`
+          : `美股纯核心可用 ${coreAv.toFixed(0)}元（标普${t1Av.toFixed(0)}+纳指${t2Av.toFixed(0)}）｜只买纯核心、绝不动用高费等权`
+        : qm.summary_line;
       const canExpand = !state.shotMode && Array.isArray(qm.funds) && qm.funds.length > 0;
       const expanded = canExpand && Boolean(state.usQuotaExpanded);
       const drawerRows = expanded
@@ -777,8 +789,8 @@
       quotaStripHtml = `
         <div class="us-quota-wrap">
           <div class="us-quota-strip ${isCapped ? "is-capped" : "is-open"} ${canExpand ? "is-clickable" : ""}" id="usQuotaToggle" ${canExpand ? 'role="button" tabindex="0"' : ""}>
-            <span class="us-quota-badge">${esc(qm.status_badge || (isCapped ? "限额紧张 · 封顶100" : "额度充裕 · 买满即止"))}</span>
-            <span class="us-quota-text num">${esc(qm.summary_line)}</span>
+            <span class="us-quota-badge">${esc(badgeTxt)}</span>
+            <span class="us-quota-text num">${esc(summaryTxt)}</span>
             ${canExpand ? `<span class="us-quota-chevron">${expanded ? "收起 ▴" : "全池 ▾"}</span>` : ""}
           </div>
           ${expanded ? `<div class="us-quota-drawer">${drawerRows}</div>` : ""}
@@ -793,14 +805,14 @@
           <span class="radar-date num">${esc(dec.trade_date || "--")}</span>
         </div>
         <div class="radar-head-sub">
-          <div class="card-sub">A股宽基看近 5 年 PE 分位 · 科创50/美股宽基/金债看 60 日均线 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
-          ${avgTemp !== null ? `<span class="radar-temp-pill num">宽基均温 <strong>${avgTemp.toFixed(1)}°</strong></span>` : ""}
+          <div class="card-sub">各资产专属极度低估线 · 单只固定 100 元、单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元 · 到上限只停买不强卖</div>
+          ${avgTemp !== null ? `<span class="radar-temp-pill num">A股宽基均温 <strong>${avgTemp.toFixed(1)}°</strong></span>` : ""}
         </div>
       </div>
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>权益进攻（${equities.length} 只 · 越跌买越重 1x/1.5x/2x）</span>
+          <span>权益核心（${equities.length} 只 · 极度低估才买 100 元）</span>
           <span class="radar-scale-hint">便宜 ← 水位 → 偏贵</span>
         </div>
         <div class="radar-table">
@@ -810,7 +822,7 @@
 
       <div class="radar-group">
         <div class="radar-group-head">
-          <span>防守底仓 &amp; 超短债存钱罐（${defensives.length} 只）</span>
+          <span>黄金、利率债 &amp; 超短债零钱罐（${defensives.length} 只）</span>
         </div>
         <div class="radar-table">
           ${defensives.map((r) => renderRadarRow(r, true)).join("")}
@@ -1175,7 +1187,7 @@
         <div class="ret-kpi-box">
           <div class="ret-kpi-label">跑赢沪深 300</div>
           <div class="ret-kpi-val num ${alphaCls}">${alphaTxt}</div>
-          <div class="ret-kpi-sub num">${rs.alpha_vs_eq_pct != null ? `相对${Number(data.pool_count || 9)}只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "同日同额扣款对标"}</div>
+          <div class="ret-kpi-sub num">${rs.alpha_vs_eq_pct != null ? `相对${Number(data.pool_count || 7)}只等权 ${fmtPct(rs.alpha_vs_eq_pct)}` : "同日同额扣款对标"}</div>
         </div>
       </div>
 
@@ -1184,7 +1196,7 @@
           <span class="ret-panel-title">实盘累计收益率走势</span>
           <div class="ret-panel-legend">
             <span><i class="line-swatch red"></i> 实盘</span>
-            <span><i class="line-swatch navy"></i> ${Number(data.pool_count || 9)}只等权</span>
+            <span><i class="line-swatch navy"></i> ${Number(data.pool_count || 7)}只等权</span>
             <span><i class="line-swatch slate"></i> 沪深300</span>
           </div>
         </div>
@@ -1355,7 +1367,7 @@
     const hsVal = Number(s.hs300_return_pct || 0);
     const alphaHs = Number(s.alpha_vs_hs300_pct || 0);
     const buckets = s.day_buckets || {};
-    const poolCnt = Number(s.pool_count || data.pool_count || 9);
+    const poolCnt = Number(s.pool_count || data.pool_count || 7);
     const piggyDays = Number(s.piggybank_days || 0);
     const xirrVal = s.strategy_xirr_pct != null ? Number(s.strategy_xirr_pct) : null;
     const feeSuffix = s.total_fees != null ? ` · 已扣申赎费 ${Number(s.total_fees).toFixed(0)} 元` : "";
@@ -1364,7 +1376,7 @@
     box.innerHTML = `
       <div class="card-header">
         <div class="card-title-wrap">
-          <div class="card-kicker">V${esc(data.strategy_version || "2.0")} 策略历史回测参考 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
+          <div class="card-kicker">V${esc(data.strategy_version || "3.0")} 策略历史回测参考 · 单日封顶 ${Number(data.max_daily_budget || 300).toFixed(0)} 元</div>
           <h2 class="card-title">近 3 年历史回测 vs 双基准</h2>
         </div>
         <span class="pill is-warn">历史回测 · 非实盘</span>
@@ -1518,6 +1530,7 @@
           pnl: Number(g.profit || 0),
           pct: g.profit_pct === null || g.profit_pct === undefined ? null : Number(g.profit_pct),
           confirmed: Boolean(g.confirmed),
+          isLegacy: Boolean(g.is_legacy),
           isBasket: Boolean(g.is_basket) && Array.isArray(g.children) && g.children.length > 0,
           children: Array.isArray(g.children) ? g.children : [],
           compactSummary: String(g.compact_summary || ""),
@@ -1621,7 +1634,9 @@
           const wt = sumTotal > 0 ? (item.totalAmt / sumTotal) * 100 : 0;
           const cls = item.pnl > 0 ? "up" : item.pnl < 0 ? "down" : "muted";
           const b = boardMap[item.code];
-          const stHtml = b
+          const stHtml = item.isLegacy
+            ? `<span class="status-tag fair" style="font-size:10.5px;padding:1px 6px;">存量老仓 · 不再新买</span>`
+            : b
             ? `<span class="status-tag ${statusClass(b.status_label)}" style="font-size:10.5px;padding:1px 6px;">${esc(b.status_label)}</span>`
             : "";
           const subExtra = item.confirmed

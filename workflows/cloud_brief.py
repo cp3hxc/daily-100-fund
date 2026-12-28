@@ -30,23 +30,27 @@ def _format_brief_markdown(res: dict) -> tuple:
     ]
     if buys:
         total_amt = sum(float(b.get("amount", 100)) for b in buys)
-        lines.append(f"### 候选买入（当日合计 {int(total_amt)} 元，封顶 300 元）")
+        lines.append(f"### 候选买入（单只固定 100 元，当日合计 {int(total_amt)} 元，封顶 300 元）")
         for b in buys:
             amt = int(float(b.get("amount", 100)))
-            mult = float(b.get("multiplier", 1.0))
-            tag = "存钱罐" if b.get("is_piggybank") else (f"{mult:g}x" if mult > 1.0 else "1x")
+            tag = "存钱罐" if b.get("is_piggybank") else ("利率债伴随" if b.get("asset_class") == "bond" else "极度低估")
             lines.append(
                 f"- **{b.get('track_name', '')}** `{b.get('code', '')}`（{b.get('name', '')}）`+{amt}元 [{tag}]` — {b.get('reason', '')}"
             )
     else:
-        lines.append("- 今日全线偏贵或不符合买入条件，建议 0 元观望管住手。")
+        lines.append("- 今日全线无极度低估或均已达上限，建议 0 元观望管住手。")
 
-    if blocked or alerts:
+    cap_blocked = decision.get("cap_blocked") or []
+    if blocked or cap_blocked or alerts:
         lines.append("")
-        lines.append("### 今日防追高与异动提醒")
+        lines.append("### 今日防追高、满额停买与异动提醒")
         for item in blocked:
             lines.append(
                 f"- ✋ **{item.get('track_name', item.get('code', ''))}** 盘中 {item.get('intraday_pct', '')}%，已自动跳过不追高"
+            )
+        for item in cap_blocked:
+            lines.append(
+                f"- 🧊 **{item.get('track_name', item.get('code', ''))}** {item.get('reason', '已达仓位上限，暂停新买不强卖')}"
             )
         for item in alerts:
             lines.append(

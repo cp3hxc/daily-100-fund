@@ -228,6 +228,8 @@ def cmd_daily(dry_run: bool = False, force: bool = False, port: int = 8230) -> N
         "headline": decision.get("headline", ""),
         "valuation_alerts": decision.get("valuation_alerts", []),
         "intraday_blocked": decision.get("intraday_blocked", []),
+        "cap_blocked": decision.get("cap_blocked", []),
+        "dividend_spread_snapshot": decision.get("dividend_spread_snapshot"),
         "orders": orders,
         "daily_report": outputs.get("daily_report", ""),
         "dashboard_json": outputs.get("dashboard", ""),

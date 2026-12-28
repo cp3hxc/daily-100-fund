@@ -159,7 +159,8 @@ def probe_us_quota_pool(
     fetch_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     broker_check_fn: Optional[Callable[[str, float], Dict[str, Any]]] = None,
     cap_threshold: float = 100.0,
-    max_track_buy: float = 200.0,
+    max_track_buy: float = 100.0,
+    allow_tier3_buy: bool = False,
 ) -> Dict[str, Any]:
     """
     Serially probe all tiered US equity candidates with rate-limiting (>= 0.2s between live HTTP calls),
@@ -242,24 +243,46 @@ def probe_us_quota_pool(
     core_avail = round(tier1_avail + tier2_avail, 2)
     tier3_avail = round(tier_totals.get(3, 0.0), 2)
 
-    is_capped = core_avail < float(cap_threshold)
-    effective_cap = 100.0 if is_capped else float(max_track_buy)
-    mode = "capped_100" if is_capped else "core_only_stop"
-    status_badge = "限额紧张 · 封顶100" if is_capped else "额度充裕 · 买满即止"
-
     t1_txt = "充足" if tier1_avail >= 1000 else _fmt_yuan_int(tier1_avail)
     t2_txt = "充足" if tier2_avail >= 1000 else _fmt_yuan_int(tier2_avail)
     core_txt = "充足" if core_avail >= 1000 else f"{_fmt_yuan_int(core_avail)}元"
-    if is_capped:
-        summary_line = (
-            f"美股额度监控：核心可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
-            f"｜<{int(cap_threshold)}触发封顶，今日美股上限 100元"
-        )
+
+    if not allow_tier3_buy:
+        effective_cap = round(min(float(max_track_buy), core_avail), 2) if core_avail >= 10.0 else 0.0
+        mode = "core_only_v3"
+        if core_avail < 10.0:
+            status_badge = "核心暂停 · 今日跳过"
+            summary_line = (
+                f"美股核心额度：可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
+                f"｜核心暂停不动用高费等权，今日跳过"
+            )
+        elif core_avail < float(cap_threshold):
+            status_badge = "核心限额 · 买满即止"
+            summary_line = (
+                f"美股核心额度：可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
+                f"｜只买纯核心、不动用高费等权，今日上限 {_fmt_yuan_int(effective_cap)}元"
+            )
+        else:
+            status_badge = "核心充足 · 封顶100"
+            summary_line = (
+                f"美股核心额度：可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
+                f"｜只买纯核心、不动用高费等权，单日封顶 {_fmt_yuan_int(float(max_track_buy))}元"
+            )
     else:
-        summary_line = (
-            f"美股额度监控：核心可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
-            f"｜≥{int(cap_threshold)}买满核心即止，不动用等权"
-        )
+        is_capped = core_avail < float(cap_threshold)
+        effective_cap = 100.0 if is_capped else float(max_track_buy)
+        mode = "capped_100" if is_capped else "core_only_stop"
+        status_badge = "限额紧张 · 封顶100" if is_capped else "额度充裕 · 买满即止"
+        if is_capped:
+            summary_line = (
+                f"美股额度监控：核心可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
+                f"｜<{int(cap_threshold)}触发封顶，今日美股上限 100元"
+            )
+        else:
+            summary_line = (
+                f"美股额度监控：核心可用 {core_txt}（标普{t1_txt}+纳指{t2_txt}）"
+                f"｜≥{int(cap_threshold)}买满核心即止，不动用等权"
+            )
 
     return {
         "probed_at": datetime.now().isoformat(timespec="seconds"),
@@ -267,6 +290,7 @@ def probe_us_quota_pool(
         "tier2_avail": tier2_avail,
         "core_avail": core_avail,
         "tier3_avail": tier3_avail,
+        "allow_tier3_buy": bool(allow_tier3_buy),
         "cap_threshold": float(cap_threshold),
         "effective_cap_today": effective_cap,
         "mode": mode,
@@ -317,12 +341,13 @@ def plan_us_basket_buys(
     remaining_track_cap_amount: Optional[float] = None,
     preflight_fn: Optional[Callable[[str, float], Dict[str, Any]]] = None,
     cap_threshold: float = 100.0,
+    allow_tier3_buy: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     Split a US equity track buy into concrete tiered sub-orders.
-    - Branch A (core_avail < 100): cap at 100 RMB; allocate Tier 1 -> Tier 2 -> Tier 3 (096001 before 519981).
-    - Branch B (core_avail >= 100): keep strategy target (100/150/200) capped by daily budget & 25% track room;
-      allocate ONLY Tier 1 -> Tier 2, stop once core is full (NEVER use Tier 3).
+    - V3.0 default (`allow_tier3_buy=False`): ONLY Tier 1 (S&P 500) -> Tier 2 (Nasdaq 100) pure core QDII,
+      never buys high-fee Tier 3 equal-weight funds; caps at min(target_amount, core_avail).
+    - Legacy opt-in (`allow_tier3_buy=True`): allows Tier 3 backfill when core_avail < cap_threshold.
     """
     track = us_basket_track(pool) or {}
     track_name = str(track.get("track_name") or "美股宽基")
@@ -347,17 +372,22 @@ def plan_us_basket_buys(
         ]
 
     core_avail = float((quota_monitor or {}).get("core_avail") or 0.0)
-    is_capped = core_avail < float(cap_threshold)
-    mode = "capped_100" if is_capped else "core_only_stop"
+    if not allow_tier3_buy:
+        mode = "core_only_v3"
+        eff_target = min(float(target_amount), 100.0, core_avail) if core_avail > 0 else 0.0
+        allowed_tiers = (1, 2)
+    else:
+        is_capped = core_avail < float(cap_threshold)
+        mode = "capped_100" if is_capped else "core_only_stop"
+        eff_target = min(float(target_amount), 100.0) if is_capped else float(target_amount)
+        allowed_tiers = (1, 2, 3) if is_capped else (1, 2)
 
-    eff_target = min(float(target_amount), 100.0) if is_capped else float(target_amount)
     if remaining_daily_budget is not None:
         eff_target = min(eff_target, max(0.0, float(remaining_daily_budget)))
     if remaining_track_cap_amount is not None:
         eff_target = min(eff_target, max(0.0, float(remaining_track_cap_amount)))
     eff_target = round(max(0.0, eff_target), 2)
 
-    allowed_tiers = (1, 2, 3) if is_capped else (1, 2)
     ordered_cands = [f for f in q_funds if int(f.get("tier") or 3) in allowed_tiers]
     # Preserve priority order within each tier (Tier 1 -> Tier 2 -> Tier 3)
     ordered_cands.sort(key=lambda x: int(x.get("tier") or 3))

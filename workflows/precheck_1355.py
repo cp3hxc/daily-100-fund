@@ -67,6 +67,8 @@ def run_precheck(target_date: str = "") -> Dict[str, Any]:
             pool,
             sleep_sec=float(strategy_cfg.get("us_quota_probe_interval_sec", 0.25)),
             cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+            max_track_buy=float(strategy_cfg.get("unit_amount", 100.0)),
+            allow_tier3_buy=bool(strategy_cfg.get("allow_us_tier3_buy", False)),
         )
         report["us_quota_monitor"] = qm
         with Store(DATA_DIR / "fund230.db") as store:

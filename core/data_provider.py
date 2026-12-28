@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.config import load_local, primary_funds
+from core.config import legacy_funds, load_local, primary_funds
 from core.store import Store
 
 FUYAO_BASE = "https://fuyao.aicubes.cn"
@@ -292,6 +292,111 @@ def fetch_eastmoney_intraday_snapshots(
     return out
 
 
+def fetch_dividend_spread_snapshot(
+    index_code: str = "SH000922",
+    timeout: float = 6.0,
+) -> Optional[Dict[str, Any]]:
+    """Fetch live CSI Dividend yield minus China 10Y Treasury yield (zero-key: DanJuan + Eastmoney).
+
+    Returns None gracefully on network/parse error so strategy can fall back to Bias60 without blocking.
+    """
+    ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    )
+    div_yield_pct: Optional[float] = None
+    div_name = ""
+    try:
+        req_dj = urllib.request.Request(
+            "https://danjuanfunds.com/djapi/index_eva/dj",
+            headers={"User-Agent": ua, "Referer": "https://danjuanfunds.com/"},
+        )
+        with urllib.request.urlopen(req_dj, timeout=timeout) as resp:
+            dj_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for it in ((dj_data or {}).get("data") or {}).get("items") or []:
+            if str(it.get("index_code") or "").upper() == index_code.upper():
+                raw_y = it.get("yeild")
+                if raw_y is None:
+                    raw_y = it.get("yield")
+                if raw_y is not None:
+                    y_val = float(raw_y)
+                    div_yield_pct = round(y_val * 100.0 if y_val <= 1.0 else y_val, 2)
+                    div_name = str(it.get("name") or "")
+                break
+    except Exception:
+        div_yield_pct = None
+
+    cgb10_yield_pct: Optional[float] = None
+    cgb10_date = ""
+    # Primary: Eastmoney ChinaBond 10Y Treasury Yield datacenter API (stable, zero-key)
+    try:
+        qs_dc = urllib.parse.urlencode(
+            {
+                "reportName": "RPTA_WEB_TREASURYYIELD",
+                "columns": "SOLAR_DATE,EMM00166466",
+                "sortColumns": "SOLAR_DATE",
+                "sortTypes": "-1",
+                "pageSize": "3",
+            }
+        )
+        req_dc = urllib.request.Request(
+            f"https://datacenter-web.eastmoney.com/api/data/v1/get?{qs_dc}",
+            headers={"User-Agent": ua, "Referer": "https://data.eastmoney.com/"},
+        )
+        with urllib.request.urlopen(req_dc, timeout=timeout) as resp:
+            dc_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        rows_dc = ((dc_data or {}).get("result") or {}).get("data") or []
+        for row in rows_dc:
+            val = row.get("EMM00166466")
+            if val is not None:
+                cgb10_date = str(row.get("SOLAR_DATE") or "")[:10]
+                cgb10_yield_pct = round(float(val), 2)
+                break
+    except Exception:
+        cgb10_yield_pct = None
+
+    # Fallback: Eastmoney CN10Y kline endpoint
+    if cgb10_yield_pct is None:
+        try:
+            qs = urllib.parse.urlencode(
+                {
+                    "secid": "171.CN10Y",
+                    "fields1": "f1,f2,f3",
+                    "fields2": "f51,f52,f53",
+                    "klt": "101",
+                    "fqt": "0",
+                    "lmt": "3",
+                    "end": "20500101",
+                }
+            )
+            req_bond = urllib.request.Request(
+                f"https://push2his.eastmoney.com/api/qt/stock/kline/get?{qs}",
+                headers={"User-Agent": ua, "Referer": "https://quote.eastmoney.com/"},
+            )
+            with urllib.request.urlopen(req_bond, timeout=timeout) as resp:
+                em_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            klines = ((em_data or {}).get("data") or {}).get("klines") or []
+            if klines:
+                parts = str(klines[-1]).split(",")
+                if len(parts) >= 3:
+                    cgb10_date = parts[0]
+                    cgb10_yield_pct = round(float(parts[2]), 2)
+        except Exception:
+            cgb10_yield_pct = None
+
+    if div_yield_pct is None or cgb10_yield_pct is None:
+        return None
+    return {
+        "index_code": index_code.upper(),
+        "index_name": div_name or "中证红利",
+        "dividend_yield_pct": div_yield_pct,
+        "cgb10y_yield_pct": cgb10_yield_pct,
+        "cgb_date": cgb10_date,
+        "spread_pct": round(div_yield_pct - cgb10_yield_pct, 2),
+        "source": "danjuan+eastmoney",
+    }
+
+
 def create_data_client(prefer_fuyao: bool = True, timeout: int = 20):
     """Return FuyaoClient if an API key is configured; otherwise fall back to zero-key PublicFundClient."""
     if prefer_fuyao:
@@ -340,7 +445,7 @@ def sync_incremental(
     latest_closed_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Incrementally sync NAV and valuation indicators per fund, skipping up-to-date funds and fetching concurrently."""
-    funds = primary_funds(pool)
+    funds = primary_funds(pool) + legacy_funds(pool)
     today_d = date.today()
     today_str = today_d.strftime("%Y-%m-%d")
     default_start = (today_d - timedelta(days=365 * history_years)).strftime("%Y-%m-%d")

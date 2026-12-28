@@ -114,10 +114,6 @@ def run_or_load_backtest(
     trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
 
     last_rebal_idx = {f["thscode"]: -999 for f in funds}
-    high_mult_streak: Dict[str, int] = {f["thscode"]: 0 for f in funds}
-    last_buy_nav: Dict[str, float] = {}
-    last_buy_idx: Dict[str, int] = {}
-
     pending_by_day: Dict[int, float] = {}
     pending_rebal_cash = 0.0
     invested_cum = 0.0
@@ -134,7 +130,6 @@ def run_or_load_backtest(
     rebal_count = 0
     gold_rebal_count = 0
     piggy_reload_count = 0
-    knife_cooldown_count = 0
     yearly_stats: Dict[str, Dict[str, Any]] = {}
     cashflows = []
     series = []
@@ -160,7 +155,8 @@ def run_or_load_backtest(
         gap_days = {}
         elig_sell_val = {}
         fee_rate_est = {}
-        buy_ctx = {}
+        sb_rule = (strategy_cfg.get("track_rules") or {}).get("short_bond") or {}
+        sb_ratio = float(sb_rule.get("reload_ratio", 0.30))
         for f in funds:
             c = f["thscode"]
             metrics_map[c] = compute_fund_metrics(
@@ -174,9 +170,10 @@ def run_or_load_backtest(
             tot_sh = sum(float(lt["shares"]) for lt in lots[c])
             holdings_val[c] = tot_sh * navs[c][d]
             gap_days[c] = i - last_rebal_idx[c]
+            target_ratio = sb_ratio if f["asset_class"] == "short_bond" else trim_ratio
             preview = calc_fifo_redemption(
                 lots=lots[c],
-                target_amount=round(holdings_val[c] * trim_ratio, 2),
+                target_amount=round(holdings_val[c] * target_ratio, 2),
                 nav=navs[c][d],
                 redeem_tiers=tiers_by_code.get(c),
                 min_hold_days=min_hold_days,
@@ -185,12 +182,6 @@ def run_or_load_backtest(
             )
             elig_sell_val[c] = preview["eligible_value"]
             fee_rate_est[c] = preview["effective_fee_rate"]
-            if c in last_buy_idx:
-                buy_ctx[c] = {
-                    "high_mult_streak": high_mult_streak.get(c, 0),
-                    "days_since_last_buy": i - last_buy_idx[c],
-                    "last_buy_nav": last_buy_nav.get(c),
-                }
 
         dec = evaluate_day(
             trade_date=d,
@@ -202,11 +193,9 @@ def run_or_load_backtest(
             cfg=strategy_cfg,
             eligible_sell_value=elig_sell_val,
             expected_sell_fee_rates=fee_rate_est,
-            recent_buy_context=buy_ctx,
         )
-        knife_cooldown_count += len(dec.get("cooldown_stepdowns") or [])
 
-        # Process sells with FIFO >= min_hold_days guard, tiered fees, and T+2/T+3 settlement
+        # Process sells with FIFO >= min_hold_days guard, tiered fees, and T+1/T+2/T+3 settlement
         for s in dec["sells"]:
             c = s["thscode"]
             res = calc_fifo_redemption(
@@ -232,17 +221,6 @@ def run_or_load_backtest(
                 gold_rebal_count += 1
             elif s.get("asset_class") == "short_bond":
                 piggy_reload_count += 1
-
-        # Update falling-knife streak state for tomorrow
-        bought_mult = {b["thscode"]: float(b.get("multiplier", 1.0)) for b in dec["buys"]}
-        for f in funds:
-            c = f["thscode"]
-            if c in bought_mult:
-                high_mult_streak[c] = (high_mult_streak.get(c, 0) + 1) if bought_mult[c] >= 1.5 else 0
-                last_buy_nav[c] = navs[c][d]
-                last_buy_idx[c] = i
-            else:
-                high_mult_streak[c] = 0
 
         # Process buys (daily budget + settled rebalance rotation) with realistic subscription fees
         if any(b.get("is_piggybank") for b in dec["buys"]):
@@ -367,7 +345,7 @@ def run_or_load_backtest(
         "rebalance_count": rebal_count,
         "gold_rebalance_count": gold_rebal_count,
         "piggybank_reload_count": piggy_reload_count,
-        "knife_cooldown_count": knife_cooldown_count,
+        "knife_cooldown_count": 0,
         "total_buy_fees": round(total_buy_fees, 2),
         "total_redeem_fees": round(total_redeem_fees, 2),
         "total_fees": round(total_buy_fees + total_redeem_fees, 2),

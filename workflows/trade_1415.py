@@ -22,9 +22,9 @@ from core.broker_ths import (
     submit_live_buys,
     submit_live_sells,
 )
-from core.config import DATA_DIR, load_local, load_pool, load_strategy, primary_funds, track_all_codes, us_basket_track
+from core.config import DATA_DIR, legacy_funds, load_local, load_pool, load_strategy, primary_funds, track_all_codes, us_basket_track
 from core.dashboard_builder import build_and_write_outputs
-from core.data_provider import create_data_client, fetch_eastmoney_intraday_snapshots, sync_incremental
+from core.data_provider import create_data_client, fetch_dividend_spread_snapshot, fetch_eastmoney_intraday_snapshots, sync_incremental
 from core.notifier import send_wechat_notice
 from core.store import Store
 from core.strategy import compute_fund_metrics, evaluate_day
@@ -51,6 +51,8 @@ def run_trade_pipeline(
     pool = load_pool()
     strategy_cfg = load_strategy()
     funds = primary_funds(pool)
+    leg_funds = legacy_funds(pool)
+    all_tracked_funds = funds + leg_funds
 
     # Safety lock: never submit real orders unless BOTH CLI flag dry_run=False AND local.json live_enabled=True
     effective_dry_run = dry_run or (not bool(local.get("live_enabled", False)))
@@ -124,8 +126,8 @@ def run_trade_pipeline(
         sync_stats = sync_incremental(client, pool, store)
         bt = run_or_load_backtest(store, pool, strategy_cfg)
 
-        navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in funds}
-        pe5ys = {f["thscode"]: store.load_pe5y_series(f["thscode"]) for f in funds}
+        navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in all_tracked_funds}
+        pe5ys = {f["thscode"]: store.load_pe5y_series(f["thscode"]) for f in all_tracked_funds}
         bench_code = pool["benchmark_primary"]["thscode"]
         bench_dates = sorted(navs.get(bench_code, {}).keys())
         common_dates = sorted(set.intersection(*(set(navs[f["thscode"]].keys()) for f in funds)))
@@ -135,8 +137,8 @@ def run_trade_pipeline(
 
         eval_date = today_str if today_str in ref_dates else ref_dates[-1]
 
-        # Intraday index/ETF snapshots (Fuyao primary + Eastmoney batch supplement for dividend/gold/bond)
-        idx_codes = [f["index_thscode"] for f in funds if f.get("index_thscode")]
+        # Intraday index/ETF snapshots (Fuyao primary + Eastmoney batch supplement for dividend/gold/bond/legacy)
+        idx_codes = [f["index_thscode"] for f in all_tracked_funds if f.get("index_thscode")]
         snapshots: Dict[str, Dict[str, Any]] = {}
         try:
             snapshots = client.fetch_index_snapshots(idx_codes)
@@ -145,7 +147,7 @@ def run_trade_pipeline(
 
         missing_em_secids = [
             f["eastmoney_secid"]
-            for f in funds
+            for f in all_tracked_funds
             if f.get("eastmoney_secid") and not (f.get("index_thscode") and f["index_thscode"] in snapshots)
         ]
         em_snapshots: Dict[str, Dict[str, Any]] = {}
@@ -154,6 +156,17 @@ def run_trade_pipeline(
                 em_snapshots = fetch_eastmoney_intraday_snapshots(missing_em_secids)
             except Exception:
                 em_snapshots = {}
+
+        # Fetch zero-key CSI Dividend yield vs China 10Y CGB spread (non-fatal, falls back to Bias60 if offline)
+        div_spread_snap: Optional[Dict[str, Any]] = None
+        div_track = next((f for f in funds if f.get("track_id") == "dividend"), None)
+        if div_track and div_track.get("danjuan_index_code"):
+            try:
+                div_spread_snap = fetch_dividend_spread_snapshot(str(div_track["danjuan_index_code"]))
+                if div_spread_snap:
+                    store.set_meta("dividend_spread_snapshot", div_spread_snap)
+            except Exception:
+                div_spread_snap = store.get_meta("dividend_spread_snapshot")
 
         # Use cached subaccount_id & T+1 holdings (populated by 13:55 precheck & 09:00 reconcile)
         # to eliminate redundant serial aijijin subprocess cold starts at 14:15.
@@ -238,6 +251,7 @@ def run_trade_pipeline(
                 holdings_val[h["thscode"]] = round(holdings_val.get(h["thscode"], 0.0) + amt_h, 2)
 
         # Probe tiered US equity quotas serially with rate-limiting (>=0.2s) before decision
+        allow_us_t3 = bool(strategy_cfg.get("allow_us_tier3_buy", False))
         us_quota_monitor: Optional[Dict[str, Any]] = None
         if us_track and us_track.get("tiers"):
             try:
@@ -246,6 +260,8 @@ def run_trade_pipeline(
                     sleep_sec=float(strategy_cfg.get("us_quota_probe_interval_sec", 0.25)),
                     broker_check_fn=(preflight_buy_check if not effective_dry_run else None),
                     cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                    max_track_buy=float(strategy_cfg.get("unit_amount", 100.0)),
+                    allow_tier3_buy=allow_us_t3,
                 )
                 tiers_count = len(us_track.get("tiers") or [])
                 if not effective_dry_run and tiers_count > 0 and int(us_quota_monitor.get("probe_errors") or 0) >= tiers_count:
@@ -263,7 +279,7 @@ def run_trade_pipeline(
         # Compute rebalance cooldown days (merging any US sub-fund rebalance dates to sp500 anchor)
         last_rebal_map = store.last_rebalance_dates()
         last_gap = {}
-        for f in funds:
+        for f in all_tracked_funds:
             if f.get("track_id") == "sp500" and us_member_codes:
                 us_dates = [last_rebal_map[c] for c in us_member_codes if c in last_rebal_map and last_rebal_map[c] in ref_dates]
                 last_d = max(us_dates) if us_dates else None
@@ -276,8 +292,10 @@ def run_trade_pipeline(
 
         ma_window = int(strategy_cfg.get("ma_window", 60))
         metrics_by_code = {}
-        for f in funds:
+        for f in all_tracked_funds:
             c = f["thscode"]
+            if not navs.get(c):
+                continue
             idx_c = f.get("index_thscode")
             em_sec = f.get("eastmoney_secid")
             intraday_pct = None
@@ -288,6 +306,7 @@ def run_trade_pipeline(
             f_dates = sorted(navs[c].keys())
             f_eligible_dates = [d for d in f_dates if d <= eval_date]
             f_target_date = f_eligible_dates[-1] if f_eligible_dates else eval_date
+            sp_val = (div_spread_snap or {}).get("spread_pct") if f.get("track_id") == "dividend" else None
             metrics_by_code[c] = compute_fund_metrics(
                 navs[c],
                 pe5ys[c],
@@ -297,10 +316,11 @@ def run_trade_pipeline(
                 intraday_pct=intraday_pct,
                 use_pe5y=bool(f.get("has_pe5y", True)),
                 pe5y_jump_alert=float(strategy_cfg.get("pe5y_jump_alert_pct", 15.0)),
+                dividend_spread_pct=sp_val,
             )
 
-        tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in funds}
-        settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in funds}
+        tiers_by_code = {f["thscode"]: f.get("redeem_tiers") for f in all_tracked_funds}
+        settle_days_by_code = {f["thscode"]: int(f.get("redeem_settle_days", 2)) for f in all_tracked_funds}
         for t_item in (us_track.get("tiers") or []):
             t_ths = t_item.get("thscode") or f"{t_item['code']}.OF"
             if t_item.get("redeem_tiers"):
@@ -314,26 +334,33 @@ def run_trade_pipeline(
         min_reb_val = float(strategy_cfg.get("rebalance_min_holding_val", 1000.0))
         trim_ratio = float(strategy_cfg.get("rebalance_trim_ratio", 0.20))
         cooldown_trading_days = int(
-            strategy_cfg.get("rebalance_cooldown_trading_days", strategy_cfg.get("rebalance_cooldown_days", 15))
+            strategy_cfg.get("rebalance_cooldown_trading_days", strategy_cfg.get("rebalance_cooldown_days", 20))
         )
-        gold_rebal = bool(strategy_cfg.get("enable_gold_rebalance", False))
-        piggy_reload = bool(strategy_cfg.get("enable_piggybank_reload", False))
-        piggy_min_val = float(strategy_cfg.get("piggybank_reload_min_val", 200.0))
-        piggy_cool_trading_days = int(strategy_cfg.get("piggybank_reload_cooldown_days", 5))
-        piggy_ratio = float(strategy_cfg.get("piggybank_reload_ratio", 0.25))
+        sb_rule = (strategy_cfg.get("track_rules") or {}).get("short_bond") or {}
+        piggy_reload = bool(strategy_cfg.get("enable_piggybank_reload", True))
+        piggy_min_val = float(sb_rule.get("reload_min_val", 400.0))
+        piggy_cool_trading_days = int(sb_rule.get("reload_cooldown_days", 10))
+        piggy_ratio = float(sb_rule.get("reload_ratio", 0.30))
 
         fallback_lots = store.confirmed_buy_lots_by_code(navs)
         eligible_sell_val: Dict[str, float] = {}
         expected_sell_fee_rates: Dict[str, float] = {}
         us_sub_eligible: Dict[str, float] = {}
         us_sub_fee_rates: Dict[str, float] = {}
-        for f in funds:
+        for f in all_tracked_funds:
             cls = f["asset_class"]
             c = f["thscode"]
             val = holdings_val.get(c, 0.0)
-            if not subaccount_id:
+            if not subaccount_id or val <= 0:
                 continue
-            if cls == "equity" or (cls == "gold" and gold_rebal):
+            is_leg = bool(f.get("legacy_hold_only"))
+            if is_leg:
+                l_rule = (strategy_cfg.get("legacy_sell_rules") or {}).get(str(f.get("track_id") or "")) or {}
+                l_min = float(l_rule.get("min_holding_val", 500.0))
+                if not l_rule or val < l_min or last_gap.get(c, 999) < cooldown_trading_days:
+                    continue
+                target_sell = round(val * trim_ratio, 2)
+            elif cls in ("equity", "gold"):
                 if val < min_reb_val or last_gap.get(c, 999) < cooldown_trading_days:
                     continue
                 target_sell = round(val * trim_ratio, 2)
@@ -430,8 +457,11 @@ def run_trade_pipeline(
             us_quota_monitor=us_quota_monitor,
             recent_buy_context=recent_buy_ctx,
             us_tier3_cleanup_hints=us_t3_hints,
+            legacy_funds=leg_funds or None,
         )
         decision["eval_data_date"] = eval_date
+        if div_spread_snap:
+            decision["dividend_spread_snapshot"] = div_spread_snap
 
         # Execute or dry-run orders (sells first, then buys; persist each real leg immediately to SQLite)
         order_results: List[Dict[str, Any]] = []
@@ -538,6 +568,7 @@ def run_trade_pipeline(
                     preflight_fn=((lambda _c, _a: {"ok": True, "dry_run": True}) if effective_dry_run else None),
                     us_quota_monitor=us_quota_monitor,
                     cap_threshold=float(strategy_cfg.get("us_basket_core_cap_threshold", 100.0)),
+                    allow_us_tier3_buy=allow_us_t3,
                 )
                 if quota_fallback_notes:
                     decision["quota_fallback_notes"] = quota_fallback_notes

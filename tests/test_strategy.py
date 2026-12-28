@@ -50,13 +50,15 @@ class StrategyAndCacheTests(unittest.TestCase):
             }
         return out
 
-    def test_buys_respect_300_cap_and_multipliers(self):
-        # Case 1: Deep cheap kc50 (-9% -> 2.0x = 200) + cheap cyb (PE 30% -> 1.5x truncated to 100 under 300 cap)
-        m = self._base_metrics(pe=65.0, bias=0.5)
-        m["011614.OF"]["bias60_pct"] = -9.0
-        m["110026.OF"]["pe5y"] = 30.0
+    def test_buys_respect_300_cap_and_flat_100_v3(self):
+        # Case 1: 4 deeply undervalued funds -> flat 100 RMB each, capped at max 3 funds / 300 RMB
+        m = self._base_metrics(pe=65.0, bias=2.0)
+        m["460300.OF"].update({"pe5y": 20.0, "bias60_pct": 0.5})
+        m["110026.OF"].update({"pe5y": 15.0, "bias60_pct": -5.0})
+        m["012643.OF"].update({"bias60_pct": -2.5, "dividend_spread_pct": 2.6})
+        m["002610.OF"].update({"bias60_pct": -1.5})
         dec = evaluate_day(
-            trade_date="2026-12-11",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m,
             holdings_value={f["thscode"]: 0.0 for f in self.funds},
@@ -64,18 +66,16 @@ class StrategyAndCacheTests(unittest.TestCase):
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
-        self.assertEqual(dec["daily_buy_count"], 2)
+        self.assertEqual(dec["daily_buy_count"], 3)
         self.assertEqual(dec["daily_new_cash"], 300.0)
-        by_code = {b["code"]: b for b in dec["buys"]}
-        self.assertEqual(by_code["011614"]["amount"], 200.0)
-        self.assertEqual(by_code["011614"]["multiplier"], 2.0)
-        self.assertEqual(by_code["110026"]["amount"], 100.0)
+        self.assertTrue(all(b["amount"] == 100.0 and b["multiplier"] == 1.0 for b in dec["buys"]))
 
-        # Case 2: Mild cheap equity (1.0x=100) + low defense -> buys equity 100 + defense 100 = 200
-        m2 = self._base_metrics(pe=65.0, bias=0.5)
-        m2["110026.OF"]["pe5y"] = 42.0
+        # Case 2: 1 deeply undervalued fund (cyb) + bond underweight (<18%) -> buys cyb 100 + bond 100 = 200
+        m2 = self._base_metrics(pe=65.0, bias=2.0)
+        m2["110026.OF"].update({"pe5y": 15.0, "bias60_pct": -4.0})
+        m2["003376.OF"].update({"bias60_pct": 0.5})
         dec2 = evaluate_day(
-            trade_date="2026-12-11",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m2,
             holdings_value={f["thscode"]: 0.0 for f in self.funds},
@@ -85,7 +85,7 @@ class StrategyAndCacheTests(unittest.TestCase):
         )
         self.assertEqual(dec2["daily_buy_count"], 2)
         self.assertEqual(dec2["daily_new_cash"], 200.0)
-        self.assertIn("110026", [b["code"] for b in dec2["buys"]])
+        self.assertEqual({b["code"] for b in dec2["buys"]}, {"110026", "003376"})
 
     def test_piggybank_save_when_all_expensive_and_skip_when_full(self):
         m = self._base_metrics(pe=78.0, bias=6.5)
@@ -105,9 +105,9 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(dec_save["daily_new_cash"], 100.0)
         self.assertEqual(dec_save["buys"][0]["code"], "070009")
         self.assertTrue(dec_save["buys"][0]["is_piggybank"])
-        self.assertIn("存钱罐", dec_save["headline"])
+        self.assertIn("零钱罐", dec_save["headline"])
 
-        # When short_bond already >= 30% weight -> 0 RMB skip
+        # When short_bond already >= 30% weight (mature >= 3000) -> 0 RMB skip
         holdings_full = {f["thscode"]: 500.0 for f in self.funds}
         holdings_full["070009.OF"] = 3000.0  # > 30%
         dec_skip = evaluate_day(
@@ -124,10 +124,13 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertIn("观望", dec_skip["headline"])
 
     def test_rebalance_sell_and_cooldown(self):
-        m = self._base_metrics(pe=30.0, bias=2.5)
-        m["460300.OF"]["pe5y"] = 82.0
+        # hs300 overheated (PE5Y 82% & bias +2.5%), cyb deeply undervalued (PE5Y 18% & bias -4.5%)
+        m = self._base_metrics(pe=60.0, bias=2.5)
+        m["460300.OF"].update({"pe5y": 82.0, "bias60_pct": 2.5})
+        m["110026.OF"].update({"pe5y": 18.0, "bias60_pct": -4.5})
         holdings = {f["thscode"]: 1000.0 for f in self.funds}
         holdings["460300.OF"] = 2000.0
+        holdings["110026.OF"] = 400.0
         holdings["070009.OF"] = 0.0
 
         dec_trigger = evaluate_day(
@@ -135,7 +138,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             funds=self.funds,
             metrics_by_code=m,
             holdings_value=holdings,
-            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 25 for f in self.funds},
             pending_rebal_cash=250.0,
             cfg=self.cfg,
         )
@@ -144,13 +147,13 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(dec_trigger["sells"][0]["sell_amount"], 400.0)
         self.assertEqual(dec_trigger["rebalance_cash_used"], 200.0)
 
-        # Cooldown < 15 days blocks sell
+        # Cooldown < 20 trading days blocks sell
         dec_cool = evaluate_day(
             trade_date="2026-12-11",
             funds=self.funds,
             metrics_by_code=m,
             holdings_value=holdings,
-            last_rebal_gap_days={"460300.OF": 5},
+            last_rebal_gap_days={"460300.OF": 15},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
@@ -164,8 +167,9 @@ class StrategyAndCacheTests(unittest.TestCase):
                     f"2026-03-{d:02d}" for d in range(1, 20)
                 ]
                 for idx_f, f in enumerate(self.funds):
-                    nav_rows = [(d, 1.0 + 0.001 * i + 0.01 * idx_f) for i, d in enumerate(dates)]
-                    ind_rows = [(d, 25.0 if f["asset_class"] == "equity" else None, 40.0, 0.0) for d in dates]
+                    # Mild downward drift so Bias60 <= 0 triggers deep-value equity buys with purchase fees
+                    nav_rows = [(d, 1.5 - 0.001 * i + 0.01 * idx_f) for i, d in enumerate(dates)]
+                    ind_rows = [(d, 20.0 if f["asset_class"] == "equity" else None, 40.0, 0.0) for d in dates]
                     store.upsert_nav_rows(f["thscode"], nav_rows)
                     store.upsert_indicator_rows(f["thscode"], ind_rows)
 
@@ -354,72 +358,46 @@ class StrategyAndCacheTests(unittest.TestCase):
                 self.assertEqual(dash_net["kpis"]["in_transit_amount"], 100.0)
                 self.assertEqual(dash_net["kpis"]["total_invested"], 500.0)
 
-    def test_kc50_uses_bias60_instead_of_pe5y(self):
-        dates = [f"2026-01-{d:02d}" for d in range(1, 31)] + [f"2026-02-{d:02d}" for d in range(1, 29)] + [
-            f"2026-03-{d:02d}" for d in range(1, 15)
-        ]
-        nav_s = {d: 1.0 for d in dates}
-        pe_s = {d: 0.2 for d in dates}
-        m_kc = compute_fund_metrics(nav_s, pe_s, dates, dates[-1], ma_window=60, use_pe5y=False)
-        self.assertIsNotNone(m_kc)
-        self.assertIsNone(m_kc["pe5y"])
+    def test_legacy_kc50_hold_only_and_overheat_exit_only(self):
+        from core.config import legacy_funds
 
-        # Case 1: bias60 = -2.0% -> 中等, NOT bought even if pe5y is 0.2
-        m_mid = self._base_metrics(pe=65.0, bias=0.5)
-        m_mid["011614.OF"]["pe5y"] = 0.2
-        m_mid["011614.OF"]["bias60_pct"] = -2.0
-        dec_mid = evaluate_day(
-            trade_date="2026-12-15",
+        leg = legacy_funds(self.pool)
+        self.assertIn("011614", [f["code"] for f in leg])
+        self.assertNotIn("011614", [f["code"] for f in self.funds])
+
+        # Case 1: kc50 deeply cheap (-8%) -> NEVER bought, NEVER force-sold
+        m_low = self._base_metrics(pe=65.0, bias=2.0)
+        m_low["011614.OF"] = {"pe5y": None, "bias60_pct": -8.0, "intraday_pct": -1.0}
+        dec_low = evaluate_day(
+            trade_date="2026-12-28",
             funds=self.funds,
-            metrics_by_code=m_mid,
-            holdings_value={f["thscode"]: 0.0 for f in self.funds},
-            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            metrics_by_code=m_low,
+            holdings_value={"011614.OF": 600.0, "110026.OF": 1100.0},
+            last_rebal_gap_days={},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
+            legacy_funds=leg,
         )
-        kc_board_mid = next(r for r in dec_mid["board"] if r["code"] == "011614")
-        self.assertIsNone(kc_board_mid["pe5y"])
-        self.assertEqual(kc_board_mid["valuation_mode"], "bias60")
-        self.assertEqual(kc_board_mid["status_label"], "中等")
-        self.assertNotIn("011614", [b["code"] for b in dec_mid["buys"]])
+        self.assertNotIn("011614", [b["code"] for b in dec_low["buys"]])
+        self.assertEqual(dec_low["sells"], [])
 
-        # Case 2: bias60 = -7.0% -> 很便宜, bought with 60-day bias reason
-        m_cheap = self._base_metrics(pe=65.0, bias=0.5)
-        m_cheap["011614.OF"]["pe5y"] = None
-        m_cheap["011614.OF"]["bias60_pct"] = -7.0
-        dec_cheap = evaluate_day(
-            trade_date="2026-12-15",
+        # Case 2: kc50 hits overheat (+11%) with holding >= 500 -> calmly trims 20%
+        m_hi = self._base_metrics(pe=65.0, bias=2.0)
+        m_hi["011614.OF"] = {"pe5y": None, "bias60_pct": 11.0, "intraday_pct": 0.5}
+        dec_hi = evaluate_day(
+            trade_date="2026-12-28",
             funds=self.funds,
-            metrics_by_code=m_cheap,
-            holdings_value={f["thscode"]: 0.0 for f in self.funds},
-            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
+            metrics_by_code=m_hi,
+            holdings_value={"011614.OF": 600.0, "110026.OF": 1100.0},
+            last_rebal_gap_days={"011614.OF": 25},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
+            legacy_funds=leg,
         )
-        kc_board_cheap = next(r for r in dec_cheap["board"] if r["code"] == "011614")
-        self.assertEqual(kc_board_cheap["status_label"], "很便宜")
-        kc_buy = next(b for b in dec_cheap["buys"] if b["code"] == "011614")
-        self.assertIn("60日均线偏离-7.00%", kc_buy["reason"])
-
-        # Case 3: bias60 = +11.0% and holding >= 1000 -> triggers 20% trim sell
-        m_high = self._base_metrics(pe=60.0, bias=0.5)
-        m_high["011614.OF"]["pe5y"] = None
-        m_high["011614.OF"]["bias60_pct"] = 11.0
-        holdings = {f["thscode"]: 500.0 for f in self.funds}
-        holdings["011614.OF"] = 1500.0
-        dec_high = evaluate_day(
-            trade_date="2026-12-15",
-            funds=self.funds,
-            metrics_by_code=m_high,
-            holdings_value=holdings,
-            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        self.assertEqual(len(dec_high["sells"]), 1)
-        self.assertEqual(dec_high["sells"][0]["code"], "011614")
-        self.assertEqual(dec_high["sells"][0]["sell_amount"], 300.0)
-        self.assertIn("60日均线偏离升至+11.0%", dec_high["sells"][0]["reason"])
+        self.assertEqual(len(dec_hi["sells"]), 1)
+        self.assertEqual(dec_hi["sells"][0]["code"], "011614")
+        self.assertEqual(dec_hi["sells"][0]["sell_kind"], "legacy_take_profit")
+        self.assertEqual(dec_hi["sells"][0]["sell_amount"], 100.0)
 
     def test_fifo_redemption_fee_guard_and_tiers(self):
         tiers = [
@@ -540,13 +518,12 @@ class StrategyAndCacheTests(unittest.TestCase):
                 # S1 (199.0, 4 trading days old >= 2) settled; S2 (1 trading day old < 3) NOT settled; B1 (-100.0) spent
                 self.assertEqual(avail, 99.0)
 
-    def test_intraday_anti_chase_guard_and_dip_priority(self):
-        # 1) Intraday surge > +2.0% blocks an otherwise cheap equity fund
-        m = self._base_metrics(pe=65.0, bias=0.5)
-        m["110026.OF"]["pe5y"] = 20.0
-        m["110026.OF"]["intraday_pct"] = 2.6  # > 2.0% guard
+    def test_intraday_anti_chase_guard_blocks_surging_deep_value(self):
+        # Intraday surge >= +2.0% blocks an otherwise deeply-undervalued equity fund (cyb PE5Y=20, bias=-5%)
+        m = self._base_metrics(pe=65.0, bias=2.0)
+        m["110026.OF"].update({"pe5y": 20.0, "bias60_pct": -5.0, "intraday_pct": 2.6})
         dec = evaluate_day(
-            trade_date="2026-12-16",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m,
             holdings_value={f["thscode"]: 0.0 for f in self.funds},
@@ -561,24 +538,6 @@ class StrategyAndCacheTests(unittest.TestCase):
         row_110026 = next(r for r in dec["board"] if r["code"] == "110026")
         self.assertTrue(row_110026["intraday_blocked"])
         self.assertEqual(row_110026["today_action"], "盘中急拉跳过")
-
-        # 2) Intraday dip <= -1.5% ranks ahead of flat fund with slightly lower PE5Y
-        m2 = self._base_metrics(pe=65.0, bias=0.5)
-        m2["110026.OF"]["pe5y"] = 38.0
-        m2["110026.OF"]["intraday_pct"] = 0.0
-        m2["460300.OF"]["pe5y"] = 41.0
-        m2["460300.OF"]["intraday_pct"] = -2.0  # gets -5.0 rank bonus -> 36.0 < 38.0
-        dec2 = evaluate_day(
-            trade_date="2026-12-16",
-            funds=self.funds,
-            metrics_by_code=m2,
-            holdings_value={f["thscode"]: 0.0 for f in self.funds},
-            last_rebal_gap_days={f["thscode"]: 999 for f in self.funds},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        eq_buys = [b["code"] for b in dec2["buys"] if b["asset_class"] == "equity"]
-        self.assertEqual(eq_buys, ["460300"])
 
     def test_pe5y_single_day_jump_alert(self):
         dates = [f"2026-01-{d:02d}" for d in range(1, 29)] + [f"2026-02-{d:02d}" for d in range(1, 29)] + [
@@ -612,18 +571,18 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(dec["valuation_alerts"][0]["code"], "110026")
         self.assertEqual(dec["valuation_alerts"][0]["severity"], "WARNING")
 
-    def test_gold_overbought_trim_and_piggybank_reload_and_sp500_overrides(self):
+    def test_gold_overbought_trim_and_piggybank_reload_and_sp500_v3_rules(self):
         # 1) Gold bias60 >= +8% trims 20% with FIFO guard
-        m = self._base_metrics(pe=60.0, bias=0.5)
+        m = self._base_metrics(pe=60.0, bias=2.0)
         m["002610.OF"]["bias60_pct"] = 9.2
         holdings = {f["thscode"]: 500.0 for f in self.funds}
         holdings["002610.OF"] = 1500.0
         dec_gold = evaluate_day(
-            trade_date="2026-12-16",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m,
             holdings_value=holdings,
-            last_rebal_gap_days={f["thscode"]: 20 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 25 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
             eligible_sell_value={"002610.OF": 1000.0},
@@ -634,17 +593,17 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(dec_gold["sells"][0]["sell_kind"], "gold_rebalance")
         self.assertEqual(dec_gold["sells"][0]["sell_amount"], 300.0)
 
-        # 2) Short-bond piggybank reloads 25% (100-RMB multiples) when equity enters deep discount (<35%)
-        m_dip = self._base_metrics(pe=65.0, bias=0.5)
-        m_dip["110026.OF"]["pe5y"] = 25.0
-        holdings_p = {f["thscode"]: 500.0 for f in self.funds}
+        # 2) Short-bond piggybank reloads 30% (200~500 RMB, 0-fee >=7d) when any deep-value pick appears
+        m_dip = self._base_metrics(pe=65.0, bias=2.0)
+        m_dip["110026.OF"].update({"pe5y": 20.0, "bias60_pct": -4.0})
+        holdings_p = {f["thscode"]: 300.0 for f in self.funds}
         holdings_p["070009.OF"] = 1200.0
         dec_reload = evaluate_day(
-            trade_date="2026-12-16",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m_dip,
             holdings_value=holdings_p,
-            last_rebal_gap_days={f["thscode"]: 10 for f in self.funds},
+            last_rebal_gap_days={f["thscode"]: 12 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
             eligible_sell_value={"070009.OF": 1000.0},
@@ -655,11 +614,11 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(reload_sells[0]["sell_kind"], "piggybank_reload")
         self.assertEqual(reload_sells[0]["sell_amount"], 300.0)
 
-        # 3) S&P500 uses per-fund bias overrides: -1.5% is cheap (< 0%), -5.0% is strong (< -4%) -> 1.5x/2.0x
-        m_sp = self._base_metrics(pe=65.0, bias=0.5)
+        # 3) US broad equity buys at Bias60 <= -1.0% (flat 100 RMB when no tight quota)
+        m_sp = self._base_metrics(pe=65.0, bias=2.0)
         m_sp["050025.OF"]["bias60_pct"] = -1.5
         dec_sp = evaluate_day(
-            trade_date="2026-12-16",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m_sp,
             holdings_value={f["thscode"]: 0.0 for f in self.funds},
@@ -668,8 +627,27 @@ class StrategyAndCacheTests(unittest.TestCase):
             cfg=self.cfg,
         )
         sp_row = next(r for r in dec_sp["board"] if r["code"] == "050025")
-        self.assertEqual(sp_row["status_label"], "偏便宜")
+        self.assertEqual(sp_row["status_label"], "很便宜")
         self.assertIn("050025", [b["code"] for b in dec_sp["buys"]])
+
+        # 4) CSI Dividend requires DY - 10Y CGB >= 2.0% AND Bias60 <= -1.5%
+        m_div_ok = self._base_metrics(pe=65.0, bias=2.0)
+        m_div_ok["012643.OF"].update({"bias60_pct": -2.0, "dividend_spread_pct": 2.63})
+        dec_div_ok = evaluate_day(
+            trade_date="2026-12-28", funds=self.funds, metrics_by_code=m_div_ok,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={}, pending_rebal_cash=0.0, cfg=self.cfg,
+        )
+        self.assertIn("012643", [b["code"] for b in dec_div_ok["buys"]])
+
+        m_div_low_sp = self._base_metrics(pe=65.0, bias=2.0)
+        m_div_low_sp["012643.OF"].update({"bias60_pct": -2.0, "dividend_spread_pct": 1.2})
+        dec_div_no = evaluate_day(
+            trade_date="2026-12-28", funds=self.funds, metrics_by_code=m_div_low_sp,
+            holdings_value={f["thscode"]: 0.0 for f in self.funds},
+            last_rebal_gap_days={}, pending_rebal_cash=0.0, cfg=self.cfg,
+        )
+        self.assertNotIn("012643", [b["code"] for b in dec_div_no["buys"]])
 
     def test_qdii_backup_switch_stepdown_and_piggybank_fallback(self):
         planned = [
@@ -677,38 +655,27 @@ class StrategyAndCacheTests(unittest.TestCase):
                 "thscode": "050025.OF",
                 "code": "050025",
                 "name": "博时标普500ETF联接A",
-                "track_name": "标普500",
+                "track_name": "美股宽基",
                 "asset_class": "equity",
-                "amount": 150.0,
-                "multiplier": 1.5,
+                "amount": 100.0,
+                "multiplier": 1.0,
             }
         ]
 
-        # Case 1: Primary 050025 blocked, backup 519981 accepts 150 RMB -> seamless backup switch
+        # Case 1: Primary 050025 blocked, backup 017641 accepts 100 RMB -> seamless backup switch
         def fake_pf_switch(code, amt):
             if code == "050025":
                 raise BrokerError("当前基金状态不允许发起该业务")
-            if code == "519981" and amt <= 500.0:
-                return {"fund_code": code, "min_buy": 1.0, "max_buy": 500.0}
+            if code == "017641" and amt <= 100.0:
+                return {"fund_code": code, "min_buy": 10.0, "max_buy": 100.0}
             raise BrokerError("limit")
 
         res1, notes1 = resolve_buy_orders_with_backups(planned, self.pool, preflight_fn=fake_pf_switch)
-        self.assertEqual(res1[0]["code"], "519981")
-        self.assertEqual(res1[0]["amount"], 150.0)
+        self.assertEqual(res1[0]["code"], "017641")
+        self.assertEqual(res1[0]["amount"], 100.0)
         self.assertEqual(notes1[0]["action"], "backup_switch")
 
-        # Case 2: All S&P500 candidates capped at 100 RMB -> step down 150 -> 100
-        def fake_pf_stepdown(code, amt):
-            if code == "519981" and amt <= 100.0:
-                return {"fund_code": code, "min_buy": 1.0, "max_buy": 100.0}
-            raise BrokerError("单日限购 100 元")
-
-        res2, notes2 = resolve_buy_orders_with_backups(planned, self.pool, preflight_fn=fake_pf_stepdown)
-        self.assertEqual(res2[0]["code"], "519981")
-        self.assertEqual(res2[0]["amount"], 100.0)
-        self.assertEqual(notes2[0]["action"], "quota_stepdown")
-
-        # Case 3: Entire S&P500 track suspended -> fallback 100 RMB into short_bond piggybank 070009
+        # Case 2: Entire S&P500 track suspended -> fallback 100 RMB into short_bond piggybank 070009
         def fake_pf_fallback(code, amt):
             if code == "070009":
                 return {"fund_code": code, "min_buy": 100.0, "max_buy": 1e8}
@@ -907,13 +874,13 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertFalse(r4["open_for_buy"])
         self.assertEqual(r4["daily_limit"], 0.0)
 
-    def test_v21_us_basket_branch_a_and_branch_b(self):
+    def test_v30_us_basket_pure_core_only_never_buys_tier3(self):
         from core.config import load_pool
         from core.us_quota import plan_us_basket_buys, probe_us_quota_pool
 
         pool = load_pool()
 
-        # Branch A: core_avail = 50 (< 100) -> target 200 capped at 100; Tier 1 (10) + Tier 2 (40) + Tier 3 096001 (50), never 519981
+        # Case A (V3.0 default allow_tier3_buy=False): core_avail = 50 (< 100) -> buy 50 core only, ZERO Tier 3 (096001 / 519981)
         limits_a = {
             "017641": ("限大额", 10.0, True),
             "050025": ("暂停申购", 0.0, False),
@@ -937,21 +904,20 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertAlmostEqual(qm_a["tier1_avail"], 10.0, places=2)
         self.assertAlmostEqual(qm_a["tier2_avail"], 40.0, places=2)
         self.assertAlmostEqual(qm_a["core_avail"], 50.0, places=2)
-        self.assertEqual(qm_a["effective_cap_today"], 100.0)
-        self.assertEqual(qm_a["mode"], "capped_100")
+        self.assertEqual(qm_a["effective_cap_today"], 50.0)
+        self.assertEqual(qm_a["mode"], "core_only_v3")
 
-        legs_a, meta_a = plan_us_basket_buys(200.0, qm_a, pool)
-        self.assertAlmostEqual(meta_a["actual_total"], 100.0, places=2)
-        self.assertEqual(len(legs_a), 7)
+        legs_a, meta_a = plan_us_basket_buys(100.0, qm_a, pool)
+        self.assertAlmostEqual(meta_a["actual_total"], 50.0, places=2)
+        self.assertTrue(all(lg["tier"] in (1, 2) for lg in legs_a))
         by_code_a = {lg["code"]: lg["amount"] for lg in legs_a}
         self.assertEqual(by_code_a["017641"], 10.0)
-        self.assertEqual(by_code_a["096001"], 50.0)
+        self.assertNotIn("096001", by_code_a)
         self.assertNotIn("519981", by_code_a)
         self.assertIn("摩根标普500(017641) 10元", meta_a["summary_text"])
         self.assertIn("南方纳指(016452) 10元", meta_a["summary_text"])
-        self.assertIn("大成标普等权(096001) 50元", meta_a["summary_text"])
 
-        # Branch B: core_avail = 130 (>= 100), target 200 -> buy 130 core only and stop, ZERO Tier 3
+        # Case B: core_avail = 130 (>= 100), target 100 -> buy 100 core only, ZERO Tier 3
         limits_b = dict(limits_a)
         limits_b["050025"] = ("限大额", 80.0, True)
 
@@ -961,15 +927,16 @@ class StrategyAndCacheTests(unittest.TestCase):
 
         qm_b = probe_us_quota_pool(pool, sleep_sec=0.0, fetch_fn=fetch_b)
         self.assertAlmostEqual(qm_b["core_avail"], 130.0, places=2)
-        self.assertEqual(qm_b["mode"], "core_only_stop")
+        self.assertEqual(qm_b["effective_cap_today"], 100.0)
+        self.assertEqual(qm_b["mode"], "core_only_v3")
 
-        legs_b, meta_b = plan_us_basket_buys(200.0, qm_b, pool)
-        self.assertAlmostEqual(meta_b["actual_total"], 130.0, places=2)
+        legs_b, meta_b = plan_us_basket_buys(100.0, qm_b, pool)
+        self.assertAlmostEqual(meta_b["actual_total"], 100.0, places=2)
         self.assertTrue(all(lg["tier"] in (1, 2) for lg in legs_b))
         self.assertNotIn("096001", {lg["code"] for lg in legs_b})
         self.assertNotIn("519981", {lg["code"] for lg in legs_b})
 
-    def test_v21_strategy_track_count_and_us_quota_cap(self):
+    def test_v30_strategy_track_count_and_us_pure_core_quota(self):
         from core.config import load_pool, load_strategy, primary_funds
 
         pool = load_pool()
@@ -980,17 +947,17 @@ class StrategyAndCacheTests(unittest.TestCase):
         for f in funds:
             c = f["thscode"]
             if f["track_id"] == "sp500":
-                metrics[c] = {"pe5y": None, "bias60_pct": -7.0, "intraday_pct": -0.5}  # 2x deep dip
+                metrics[c] = {"pe5y": None, "bias60_pct": -7.0, "intraday_pct": -0.5}
             elif f["track_id"] == "cyb":
-                metrics[c] = {"pe5y": 25.0, "bias60_pct": -1.0, "intraday_pct": 0.0}  # 1.5x or 1x (<35)
+                metrics[c] = {"pe5y": 25.0, "bias60_pct": -4.0, "intraday_pct": 0.0}
             elif f["track_id"] == "gold":
                 metrics[c] = {"pe5y": None, "bias60_pct": -0.5, "intraday_pct": 0.0}
             else:
                 metrics[c] = {"pe5y": 65.0, "bias60_pct": 2.0, "intraday_pct": 0.0}
 
-        qm_tight = {"core_avail": 50.0, "tier1_avail": 10.0, "tier2_avail": 40.0, "tier3_avail": 550.0, "mode": "capped_100"}
+        qm_tight = {"core_avail": 50.0, "tier1_avail": 10.0, "tier2_avail": 40.0, "tier3_avail": 550.0, "mode": "core_only_v3"}
         dec = evaluate_day(
-            trade_date="2026-12-17",
+            trade_date="2026-12-28",
             funds=funds,
             metrics_by_code=metrics,
             holdings_value={"460300.OF": 500.0},
@@ -999,12 +966,14 @@ class StrategyAndCacheTests(unittest.TestCase):
             cfg=cfg,
             us_quota_monitor=qm_tight,
         )
-        # US track should be capped at 100 despite deep -7% dip, leaving room for cyb + gold (3 tracks total!)
+        # V3.0 buys US purely up to core_avail=50 (no Tier 3), plus flat 100 each for cyb and gold (3 tracks total!)
         by_tid = {b["track_id"]: b for b in dec["buys"]}
         self.assertIn("sp500", by_tid)
-        self.assertEqual(by_tid["sp500"]["amount"], 100.0)
-        self.assertLessEqual(len(dec["buys"]), 3)
-        self.assertIn("cyb", by_tid)
+        self.assertEqual(by_tid["sp500"]["amount"], 50.0)
+        self.assertEqual(by_tid["cyb"]["amount"], 100.0)
+        self.assertEqual(by_tid["gold"]["amount"], 100.0)
+        self.assertEqual(len(dec["buys"]), 3)
+        self.assertEqual(dec["total_buy_amount"], 250.0)
 
     def test_v21_us_basket_sell_prioritizes_tier3_and_skips_immature(self):
         from core.config import load_pool
@@ -1212,7 +1181,7 @@ class StrategyAndCacheTests(unittest.TestCase):
                 for f in self.funds:
                     store.upsert_nav_rows(f["thscode"], [(d, 1.0) for d in dates])
                     if f.get("has_pe5y", True) and f["asset_class"] == "equity":
-                        store.upsert_indicator_rows(f["thscode"], [(d, 15.0 if f["code"] == "110026" else 65.0, None, None) for d in dates])
+                        store.upsert_indicator_rows(f["thscode"], [(d, 15.0 if f["code"] == "460300" else 65.0, None, None) for d in dates])
 
             fake_local = {"live_enabled": True, "subaccount_name": "测试分仓", "notifier": {}}
             fake_client = mock.MagicMock()
@@ -1241,6 +1210,10 @@ class StrategyAndCacheTests(unittest.TestCase):
                 trade_1415, "load_local", return_value=fake_local
             ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
                 trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_eastmoney_intraday_snapshots", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_dividend_spread_snapshot", return_value={"spread_pct": 2.6}
             ), mock.patch.object(
                 trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
             ), mock.patch.object(
@@ -1301,6 +1274,10 @@ class StrategyAndCacheTests(unittest.TestCase):
             ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
                 trade_1415, "sync_incremental", return_value={}
             ), mock.patch.object(
+                trade_1415, "fetch_eastmoney_intraday_snapshots", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_dividend_spread_snapshot", return_value={"spread_pct": 2.6}
+            ), mock.patch.object(
                 trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
             ), mock.patch.object(
                 trade_1415, "check_health", return_value={"subaccount_found": True, "subaccount_id": "SUB1", "general_trade_id": "G1"}
@@ -1320,6 +1297,10 @@ class StrategyAndCacheTests(unittest.TestCase):
                 trade_1415, "load_local", return_value=fake_local
             ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
                 trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_eastmoney_intraday_snapshots", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_dividend_spread_snapshot", return_value={"spread_pct": 2.6}
             ), mock.patch.object(
                 trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
             ), mock.patch.object(
@@ -1341,6 +1322,10 @@ class StrategyAndCacheTests(unittest.TestCase):
                 trade_1415, "load_local", return_value=fake_local
             ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
                 trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_eastmoney_intraday_snapshots", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_dividend_spread_snapshot", return_value={"spread_pct": 2.6}
             ), mock.patch.object(
                 trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
             ), mock.patch.object(
@@ -1387,20 +1372,20 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertEqual(len(dec["valuation_alerts"]), 1)
         self.assertIn("已熔断跳过PE信号", dec["valuation_alerts"][0]["reason"])
 
-    def test_p04_equity_25pct_remaining_room_clips_buys_and_rebalance_buys(self):
-        # Mature portfolio total = 6000 (>= 4800): 25% single-track cap applies to ALL equities and rebalance_buys
+    def test_p04_v30_mature_cap_pauses_buys_and_routes_rebalance_cash(self):
+        # Mature portfolio total = 6000 (>= 3000): CYB cap = 20% (1200), HS300 cap = 28% (1680), Dividend cap = 28%
         metrics = self._base_metrics(pe=60.0, bias=1.0)
-        metrics["110026.OF"]["pe5y"] = 10.0  # Cheapest, but held at 1450 (room=66.67 < 100) -> skipped
-        metrics["460300.OF"]["pe5y"] = 15.0  # 2nd cheapest, held at 1380 (room=160) -> 200 clipped to 150
-        metrics["001052.OF"]["pe5y"] = 30.0  # 3rd cheapest, held at 500 -> has plenty of room
+        metrics["110026.OF"].update({"pe5y": 10.0, "bias60_pct": -5.0})  # At 20% cap -> paused (NEVER force-sold!)
+        metrics["460300.OF"].update({"pe5y": 15.0, "bias60_pct": -1.0})  # At 28% cap -> paused
+        metrics["012643.OF"].update({"bias60_pct": -2.5, "dividend_spread_pct": 2.8})  # Under cap -> buys flat 100 + gets rebal cash
         holdings = {
-            "110026.OF": 1450.0,
-            "460300.OF": 1380.0,
-            "001052.OF": 500.0,
-            "003376.OF": 2670.0,
+            "110026.OF": 1300.0,  # 20.0% of 6500 (including 500 pending cash) -> paused
+            "460300.OF": 1850.0,  # 28.5% of 6500 -> paused
+            "012643.OF": 500.0,   # 7.7% -> has plenty of room
+            "003376.OF": 2350.0,
         }
         dec = evaluate_day(
-            trade_date="2026-12-21",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=metrics,
             holdings_value=holdings,
@@ -1410,27 +1395,24 @@ class StrategyAndCacheTests(unittest.TestCase):
         )
         buy_map = {b["code"]: b["amount"] for b in dec["buys"]}
         self.assertNotIn("110026", buy_map)
-        self.assertEqual(buy_map.get("460300"), 150.0)
+        self.assertNotIn("460300", buy_map)
+        self.assertEqual(buy_map.get("012643"), 100.0)
+        self.assertEqual(dec["sells"], [])
+        cap_codes = {x["code"] for x in dec["cap_blocked"]}
+        self.assertIn("110026", cap_codes)
+        self.assertIn("460300", cap_codes)
 
-        # Verify post-trade (buys + rebalance_buys) no equity track breaches 25% weight cap
-        sim_h = dict(holdings)
-        for b in dec["buys"] + dec["rebalance_buys"]:
-            sim_h[b["thscode"]] = sim_h.get(b["thscode"], 0.0) + float(b["amount"])
-        sim_tot = sum(sim_h.values())
-        for f in self.funds:
-            if f["asset_class"] == "equity":
-                self.assertLessEqual(sim_h.get(f["thscode"], 0.0) / sim_tot, 0.25 + 1e-6)
         rebal_codes = {b["code"]: b["amount"] for b in dec["rebalance_buys"]}
         self.assertNotIn("110026", rebal_codes)
-        self.assertGreater(rebal_codes.get("001052", 0.0), 0.0)
+        self.assertNotIn("460300", rebal_codes)
+        self.assertEqual(rebal_codes.get("012643"), 500.0)
 
-        # Sub-case: when 460300 is at 24.9% (1494/6000) and total only grows slightly, rebalance_buys skips it completely
-        metrics2 = self._base_metrics(pe=60.0, bias=10.0)  # Defensive bias > max so only equities are in targets
-        metrics2["460300.OF"].update({"pe5y": 15.0, "bias60_pct": 1.0})
-        metrics2["001052.OF"].update({"pe5y": 30.0, "bias60_pct": 1.0})
-        holdings2 = {"460300.OF": 1494.0, "001052.OF": 500.0, "003376.OF": 4006.0}
+        # Sub-case: when no deep-value track has room, pending cash parks into Bond (003376) if bias <= 1.8% & < 55%
+        metrics2 = self._base_metrics(pe=60.0, bias=3.0)
+        metrics2["003376.OF"]["bias60_pct"] = 0.5
+        holdings2 = {"460300.OF": 2000.0, "003376.OF": 2000.0}
         dec2 = evaluate_day(
-            trade_date="2026-12-21",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=metrics2,
             holdings_value=holdings2,
@@ -1438,16 +1420,14 @@ class StrategyAndCacheTests(unittest.TestCase):
             pending_rebal_cash=200.0,
             cfg=self.cfg,
         )
-        self.assertNotIn("460300", [b["code"] for b in dec2["buys"]])
-        self.assertNotIn("460300", [b["code"] for b in dec2["rebalance_buys"]])
-        self.assertEqual({b["code"]: b["amount"] for b in dec2["rebalance_buys"]}.get("001052"), 200.0)
+        self.assertEqual({b["code"]: b["amount"] for b in dec2["rebalance_buys"]}.get("003376"), 200.0)
 
     def test_p05_dashboard_dedupes_us_quota_monitor_and_trade_1415_passes_broker_check_fn(self):
         from workflows import trade_1415
 
         with tempfile.TemporaryDirectory() as td:
             data_dir = Path(td)
-            qm_obj = {"core_avail": 40.0, "mode": "capped_100", "funds": [{"code": "016452", "daily_limit": 10.0}]}
+            qm_obj = {"core_avail": 40.0, "mode": "core_only_v3", "funds": [{"code": "016452", "daily_limit": 10.0}]}
             with Store(data_dir / "fund230.db") as store:
                 dec = {
                     "trade_date": "2026-12-18",
@@ -1485,7 +1465,7 @@ class StrategyAndCacheTests(unittest.TestCase):
             fake_client.fetch_index_snapshots.return_value = {}
             captured_broker_fns = []
 
-            def fake_probe(pool, sleep_sec=0.25, broker_check_fn=None, cap_threshold=100.0):
+            def fake_probe(pool, sleep_sec=0.25, broker_check_fn=None, cap_threshold=100.0, **_kw):
                 captured_broker_fns.append(broker_check_fn)
                 return {"core_avail": 200.0, "probe_errors": 0, "funds": []}
 
@@ -1493,6 +1473,10 @@ class StrategyAndCacheTests(unittest.TestCase):
                 trade_1415, "load_local", return_value=fake_local
             ), mock.patch.object(trade_1415, "create_data_client", return_value=fake_client), mock.patch.object(
                 trade_1415, "sync_incremental", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_eastmoney_intraday_snapshots", return_value={}
+            ), mock.patch.object(
+                trade_1415, "fetch_dividend_spread_snapshot", return_value={"spread_pct": 2.6}
             ), mock.patch.object(
                 trade_1415, "run_or_load_backtest", return_value={"summary": {}, "series": []}
             ), mock.patch.object(
@@ -1515,54 +1499,53 @@ class StrategyAndCacheTests(unittest.TestCase):
 
             self.assertEqual(captured_broker_fns, [None, preflight_buy_check])
 
-    def test_p12_startup_single_equity_cap_and_seamless_switch_to_25pct(self):
-        cap = float(self.cfg["startup_single_equity_max_yuan"])
-        # 1. Startup phase (< 3000): 110026 held at cap-100, wants 2.0x (200) -> clipped to 100 (stops at cap)
+    def test_p12_v30_startup_cap_and_seamless_switch_to_mature_weight_cap(self):
+        # 1. Startup phase (< 3000): CYB startup_cap=500 -> held at 450 (< 500) buys flat 100; held at 500 pauses!
         metrics = self._base_metrics(pe=60.0, bias=1.0)
-        metrics["110026.OF"]["pe5y"] = 10.0  # 2.0x candidate
-        metrics["001052.OF"]["pe5y"] = 25.0  # 1.5x candidate (< 35%)
-        dec_clip = evaluate_day(
-            trade_date="2026-12-21",
+        metrics["110026.OF"].update({"pe5y": 10.0, "bias60_pct": -5.0})
+        metrics["460300.OF"].update({"pe5y": 25.0, "bias60_pct": -1.0})
+        dec_under = evaluate_day(
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=metrics,
-            holdings_value={"110026.OF": cap - 100.0, "002610.OF": 200.0, "011614.OF": 100.0},
+            holdings_value={"110026.OF": 450.0, "002610.OF": 200.0},
             last_rebal_gap_days={},
-            pending_rebal_cash=200.0,
+            pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
-        buy_map = {b["code"]: b["amount"] for b in dec_clip["buys"]}
+        buy_map = {b["code"]: b["amount"] for b in dec_under["buys"]}
         self.assertEqual(buy_map.get("110026"), 100.0)
-        # Rebalance buys must NOT push 110026 above cap during startup
-        rebal_map = {b["code"]: b["amount"] for b in dec_clip["rebalance_buys"]}
-        self.assertNotIn("110026", rebal_map)
+        self.assertEqual(buy_map.get("460300"), 100.0)
+        self.assertEqual(buy_map.get("003376"), 100.0)  # Companion bond 100 on deep-value day
 
-        # 2. Startup phase (< 3000): 110026 already at cap -> skipped completely, budget goes to 001052 & defensive
+        # 2. Startup phase (< 3000): CYB already at 500 cap (e.g. 1136 actual live holding) -> paused, NEVER force-sold!
         dec_skip = evaluate_day(
-            trade_date="2026-12-21",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=metrics,
-            holdings_value={"110026.OF": cap, "002610.OF": 200.0, "011614.OF": 100.0},
+            holdings_value={"110026.OF": 1136.0, "002610.OF": 595.0},
             last_rebal_gap_days={},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
         buy_map_skip = {b["code"]: b["amount"] for b in dec_skip["buys"]}
         self.assertNotIn("110026", buy_map_skip)
-        self.assertEqual(buy_map_skip.get("001052"), 150.0)
-        self.assertTrue(any(b["asset_class"] in ("gold", "bond") for b in dec_skip["buys"]))
+        self.assertEqual(buy_map_skip.get("460300"), 100.0)
+        self.assertEqual(buy_map_skip.get("003376"), 100.0)
+        self.assertEqual(dec_skip["sells"], [])
 
-        # 3. Mature phase (>= 4800): total = 6000, 110026 at 1200 (20% < 25%, room = 400) -> seamlessly allows 200!
+        # 3. Mature phase (>= 3000): total = 6000, CYB at 900 (15% < 20% cap) -> seamlessly buys flat 100!
         dec_mature = evaluate_day(
-            trade_date="2026-12-21",
+            trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=metrics,
-            holdings_value={"110026.OF": 1200.0, "003376.OF": 4800.0},
+            holdings_value={"110026.OF": 900.0, "003376.OF": 5100.0},
             last_rebal_gap_days={},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
         buy_map_m = {b["code"]: b["amount"] for b in dec_mature["buys"]}
-        self.assertEqual(buy_map_m.get("110026"), 200.0)
+        self.assertEqual(buy_map_m.get("110026"), 100.0)
 
     def test_p13_dashboard_frontend_omits_win_rate_and_red_green_stats(self):
         app_js = (Path(__file__).resolve().parents[1] / "dashboard" / "app.js").read_text(encoding="utf-8")
@@ -1570,167 +1553,141 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertNotIn("红/${lossDays}绿", app_js)
         self.assertIn("period-strip-4", app_js)
 
-    def test_v22_p0_overweight_guard_blocks_cheap_zone_forced_sell_and_allows_neutral_overweight(self):
-        # Case 1: Total = 5000 (>= 4800), CYB is 40% (2000) and bounces bias60=+3.5%, BUT PE5Y is still 12% (< 50%)!
-        # V2.2 must NOT force-sell cheap bottom chips.
-        m = self._base_metrics(pe=60.0, bias=1.0)
-        m["110026.OF"].update({"pe5y": 12.0, "bias60_pct": 3.5})
-        holdings = {"110026.OF": 2000.0, "003376.OF": 3000.0}
-        dec_cheap = evaluate_day(
+    def test_v30_no_overweight_forced_sell_even_when_neutral_and_no_spacing_cooldown(self):
+        # V3.0 hard invariant: exceeding weight cap NEVER forces a sell unless genuine overheat is hit!
+        m_neutral = self._base_metrics(pe=60.0, bias=1.0)
+        m_neutral["110026.OF"].update({"pe5y": 58.0, "bias60_pct": 3.5})  # High weight (40%), neutral PE -> NO sell!
+        dec_no_sell = evaluate_day(
             trade_date="2026-12-28",
             funds=self.funds,
-            metrics_by_code=m,
-            holdings_value=holdings,
-            last_rebal_gap_days={f["thscode"]: 30 for f in self.funds},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        self.assertEqual(dec_cheap["sells"], [])
-
-        # Case 2: CYB at 30% (between 25% stop-buy and 35% trim line) with PE5Y=58% -> still NO forced sell (buffer works)
-        m_mid = self._base_metrics(pe=60.0, bias=1.0)
-        m_mid["110026.OF"].update({"pe5y": 58.0, "bias60_pct": 3.5})
-        dec_buf = evaluate_day(
-            trade_date="2026-12-28",
-            funds=self.funds,
-            metrics_by_code=m_mid,
-            holdings_value={"110026.OF": 1500.0, "003376.OF": 3500.0},
-            last_rebal_gap_days={f["thscode"]: 30 for f in self.funds},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        self.assertEqual(dec_buf["sells"], [])
-
-        # Case 3: CYB at 40% (>= 35% trim line) AND PE5Y=58% (>= 50% neutral) AND bias60=+3.5% -> triggers 20% trim!
-        dec_trim = evaluate_day(
-            trade_date="2026-12-28",
-            funds=self.funds,
-            metrics_by_code=m_mid,
+            metrics_by_code=m_neutral,
             holdings_value={"110026.OF": 2000.0, "003376.OF": 3000.0},
             last_rebal_gap_days={f["thscode"]: 30 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
         )
-        self.assertEqual(len(dec_trim["sells"]), 1)
-        self.assertEqual(dec_trim["sells"][0]["code"], "110026")
-        self.assertEqual(dec_trim["sells"][0]["sell_amount"], 400.0)
+        self.assertEqual(dec_no_sell["sells"], [])
 
-    def test_v22_p0_style_bucket_cap_blocks_dual_growth_piling(self):
-        # Simulate actual 2026-12-25 portfolio: CYB 1160 + KC50 596 = 1756 > 1600 startup cn_growth cap!
-        m = self._base_metrics(pe=65.0, bias=0.5)
-        m["110026.OF"].update({"pe5y": 5.6, "bias60_pct": -5.0})
-        m["011614.OF"].update({"pe5y": None, "bias60_pct": -7.0})
-        m["002610.OF"].update({"bias60_pct": -6.0})
-        m["003376.OF"].update({"bias60_pct": 0.2})
-        holdings = {
-            "110026.OF": 1160.25,
-            "011614.OF": 596.27,
-            "002610.OF": 597.13,
-            "050025.OF": 202.81,
-        }
-        dec = evaluate_day(
+        # Genuine overheat (PE5Y=78% >= 75% & bias60=+3.5% >= +2%) triggers 20% take-profit sell!
+        m_hot = self._base_metrics(pe=60.0, bias=1.0)
+        m_hot["110026.OF"].update({"pe5y": 78.0, "bias60_pct": 3.5})
+        dec_hot = evaluate_day(
             trade_date="2026-12-28",
             funds=self.funds,
-            metrics_by_code=m,
-            holdings_value=holdings,
-            last_rebal_gap_days={},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        buy_codes = [b["code"] for b in dec["buys"]]
-        # Neither CYB nor KC50 can be bought because cn_growth bucket (1756) exceeds 1600 cap
-        self.assertNotIn("110026", buy_codes)
-        self.assertNotIn("011614", buy_codes)
-        self.assertTrue(any(x["code"] == "011614" for x in dec["style_bucket_blocked"]))
-        # Defensive buy must go to Bond (003376, 0% < 15% target) instead of Gold (002610, 23.4% > 15% target)
-        self.assertIn("003376", buy_codes)
-        self.assertNotIn("002610", buy_codes)
-
-    def test_v22_p1_us_core_floor_and_vol_normalized_scoring(self):
-        # CYB (PE5Y=10) and HS300 (PE5Y=25) are both cheap, US (bias60=-1.5%, weight=5% < 15% floor)
-        # V2.2 US core floor reserves 2nd equity slot for US instead of letting 2 A-share equities squeeze US out!
-        m = self._base_metrics(pe=65.0, bias=1.0)
-        m["110026.OF"].update({"pe5y": 10.0, "bias60_pct": -4.0})
-        m["460300.OF"].update({"pe5y": 25.0, "bias60_pct": -3.0})
-        m["050025.OF"].update({"pe5y": None, "bias60_pct": -1.5, "vol60_monthly_pct": 3.0})
-        holdings = {"110026.OF": 400.0, "460300.OF": 400.0, "050025.OF": 100.0, "003376.OF": 1100.0}
-        dec = evaluate_day(
-            trade_date="2026-12-28",
-            funds=self.funds,
-            metrics_by_code=m,
-            holdings_value=holdings,
-            last_rebal_gap_days={},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-        )
-        buy_codes = [b["code"] for b in dec["buys"]]
-        self.assertIn("050025", buy_codes)
-        us_buy = next(b for b in dec["buys"] if b["code"] == "050025")
-        self.assertIn("海外核心底线", us_buy["reason"])
-
-    def test_v22_p2_high_redeem_fee_hurdle_and_falling_knife_cooldown_and_tier3_cleanup(self):
-        from core.us_quota import evaluate_us_tier3_cleanup
-
-        # 1) High redeem fee (> 0.1%, e.g. 0.5%) raises PE5Y sell threshold from 75% -> 80%
-        m_high = self._base_metrics(pe=60.0, bias=2.0)
-        m_high["001052.OF"].update({"pe5y": 77.0, "bias60_pct": 3.0})
-        holdings = {"001052.OF": 1500.0, "003376.OF": 4500.0}
-        dec_blocked_by_fee = evaluate_day(
-            trade_date="2026-12-28",
-            funds=self.funds,
-            metrics_by_code=m_high,
-            holdings_value=holdings,
+            metrics_by_code=m_hot,
+            holdings_value={"110026.OF": 2000.0, "003376.OF": 3000.0},
             last_rebal_gap_days={f["thscode"]: 30 for f in self.funds},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
-            eligible_sell_value={"001052.OF": 1500.0},
-            expected_sell_fee_rates={"001052.OF": 0.005},
         )
-        self.assertEqual(dec_blocked_by_fee["sells"], [])
+        self.assertEqual(len(dec_hot["sells"]), 1)
+        self.assertEqual(dec_hot["sells"][0]["code"], "110026")
+        self.assertEqual(dec_hot["sells"][0]["sell_amount"], 400.0)
 
-        # At 0.0% fee, PE5Y=77.0 sells normally
-        dec_zero_fee = evaluate_day(
-            trade_date="2026-12-28",
-            funds=self.funds,
-            metrics_by_code=m_high,
-            holdings_value=holdings,
-            last_rebal_gap_days={f["thscode"]: 30 for f in self.funds},
-            pending_rebal_cash=0.0,
-            cfg=self.cfg,
-            eligible_sell_value={"001052.OF": 1500.0},
-            expected_sell_fee_rates={"001052.OF": 0.0},
-        )
-        self.assertEqual(len(dec_zero_fee["sells"]), 1)
-
-        # 2) Falling-knife cooldown: 3 consecutive high-mult days steps 2.0x down to 1.0x
-        m_dip = self._base_metrics(pe=65.0, bias=0.5)
-        m_dip["110026.OF"].update({"pe5y": 10.0, "bias60_pct": -7.0, "est_nav": 1.0})
-        dec_cd = evaluate_day(
+        # No spacing cooldown: buying CYB yesterday still allows buying flat 100 today if deep-value & under cap!
+        m_dip = self._base_metrics(pe=65.0, bias=1.0)
+        m_dip["110026.OF"].update({"pe5y": 10.0, "bias60_pct": -5.0, "est_nav": 1.0})
+        dec_no_cd = evaluate_day(
             trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m_dip,
-            holdings_value={"110026.OF": 400.0},
+            holdings_value={"110026.OF": 300.0},
             last_rebal_gap_days={},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
-            recent_buy_context={
-                "110026.OF": {"high_mult_streak": 3, "days_since_last_buy": 1, "last_buy_nav": 1.05}
-            },
+            recent_buy_context={"110026.OF": {"high_mult_streak": 3, "days_since_last_buy": 1, "last_buy_nav": 1.0}},
         )
-        cyb_buy = next(b for b in dec_cd["buys"] if b["code"] == "110026")
+        cyb_buy = next(b for b in dec_no_cd["buys"] if b["code"] == "110026")
         self.assertEqual(cyb_buy["amount"], 100.0)
         self.assertEqual(cyb_buy["multiplier"], 1.0)
-        self.assertEqual(len(dec_cd["cooldown_stepdowns"]), 1)
 
-        # 3) Defensive intraday anti-chase guard blocks gold spiking > +2.0%
+    def test_v30_dividend_spread_gate_and_live_20261225_transition(self):
+        # 1) Dividend requires spread >= 2.0% when spread data is present AND bias60 <= -1.5%
+        m_narrow = self._base_metrics(pe=65.0, bias=1.0)
+        m_narrow["012643.OF"].update({"bias60_pct": -2.5, "dividend_spread_pct": 1.5})
+        dec_narrow = evaluate_day(
+            trade_date="2026-12-28",
+            funds=self.funds,
+            metrics_by_code=m_narrow,
+            holdings_value={},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertNotIn("012643", [b["code"] for b in dec_narrow["buys"]])
+        self.assertEqual([b["code"] for b in dec_narrow["buys"]], ["070009"])  # Zero deep value -> piggybank 100
+
+        m_wide = self._base_metrics(pe=65.0, bias=1.0)
+        m_wide["012643.OF"].update({"bias60_pct": -2.5, "dividend_spread_pct": 2.63})
+        dec_wide = evaluate_day(
+            trade_date="2026-12-28",
+            funds=self.funds,
+            metrics_by_code=m_wide,
+            holdings_value={},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertIn("012643", [b["code"] for b in dec_wide["buys"]])
+
+        # 2) Simulate actual 2026-12-28 live holdings transition: CYB 1136 (>500 cap), Gold 595 (>400 cap), KC50 588 (legacy)
+        m_live = self._base_metrics(pe=65.0, bias=0.5)
+        m_live["110026.OF"].update({"pe5y": 6.0, "bias60_pct": -5.0})
+        m_live["002610.OF"].update({"bias60_pct": -3.0})
+        m_live["011614.OF"] = {"last_nav": 1.0, "est_nav": 1.0, "ma60": 1.07, "bias60_pct": -6.5, "pe5y": None, "pe5y_anomaly": False, "intraday_pct": 0.0}
+        m_live["050025.OF"].update({"bias60_pct": -1.8})
+        holdings_live = {
+            "110026.OF": 1136.33,
+            "002610.OF": 595.13,
+            "011614.OF": 587.90,
+            "050025.OF": 204.09,
+        }
+        from core.config import legacy_funds
+
+        dec_live = evaluate_day(
+            trade_date="2026-12-28",
+            funds=self.funds,
+            metrics_by_code=m_live,
+            holdings_value=holdings_live,
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+            us_quota_monitor={"core_avail": 100.0, "mode": "core_only_v3"},
+            legacy_funds=legacy_funds(self.pool),
+        )
+        buy_codes = [b["code"] for b in dec_live["buys"]]
+        # CYB & Gold paused by cap; KC50 is legacy hold-only; US buys 100 + companion Bond buys 100; ZERO forced sells!
+        self.assertNotIn("110026", buy_codes)
+        self.assertNotIn("002610", buy_codes)
+        self.assertNotIn("011614", buy_codes)
+        self.assertEqual(buy_codes, ["050025", "003376"])
+        self.assertEqual(dec_live["sells"], [])
+
+    def test_v30_zero_key_pe_fallback_and_tier3_cleanup_hint(self):
+        from core.us_quota import evaluate_us_tier3_cleanup
+
+        # 1) Zero-key mode: pe5y=None (not anomaly) falls back to buy_fallback_bias60_le (-3% for HS300)
+        m_zk = self._base_metrics(pe=None, bias=1.0)
+        m_zk["460300.OF"].update({"pe5y": None, "pe5y_anomaly": False, "bias60_pct": -3.5})
+        dec_zk = evaluate_day(
+            trade_date="2026-12-28",
+            funds=self.funds,
+            metrics_by_code=m_zk,
+            holdings_value={},
+            last_rebal_gap_days={},
+            pending_rebal_cash=0.0,
+            cfg=self.cfg,
+        )
+        self.assertIn("460300", [b["code"] for b in dec_zk["buys"]])
+
+        # 2) Intraday anti-chase guard blocks gold spiking >= +2.0%
         m_gold_spike = self._base_metrics(pe=65.0, bias=1.0)
         m_gold_spike["002610.OF"].update({"bias60_pct": -2.0, "intraday_pct": 2.6})
-        m_gold_spike["003376.OF"].update({"bias60_pct": 2.0})  # bond over max_bias so only gold would qualify
         dec_gs = evaluate_day(
             trade_date="2026-12-28",
             funds=self.funds,
             metrics_by_code=m_gold_spike,
-            holdings_value={"110026.OF": 500.0},
+            holdings_value={"460300.OF": 500.0},
             last_rebal_gap_days={},
             pending_rebal_cash=0.0,
             cfg=self.cfg,
@@ -1738,7 +1695,7 @@ class StrategyAndCacheTests(unittest.TestCase):
         self.assertNotIn("002610", [b["code"] for b in dec_gs["buys"]])
         self.assertTrue(any(x["code"] == "002610" for x in dec_gs["intraday_blocked"]))
 
-        # 4) US Tier 3 cleanup hint fires when core_avail >= 100 and Tier 3 is fee-free or profit covers fee
+        # 3) US Tier 3 cleanup hint still works for legacy Tier 3 holdings when core_avail >= 100
         hints = evaluate_us_tier3_cleanup(
             holdings_by_code={"519981": 150.0, "096001": 120.0},
             quota_monitor={"core_avail": 150.0},
@@ -1749,25 +1706,18 @@ class StrategyAndCacheTests(unittest.TestCase):
         )
         self.assertEqual([h["code"] for h in hints], ["519981", "096001"])
 
-    def test_v22_store_recent_buy_context_and_backtest_fees_yearly(self):
+    def test_v30_store_backtest_fees_and_yearly_breakdown(self):
         with tempfile.TemporaryDirectory() as td:
-            with Store(Path(td) / "v22_ctx.db") as store:
+            with Store(Path(td) / "v30_bt.db") as store:
                 dates = [f"2026-01-{d:02d}" for d in range(1, 29)] + [f"2026-02-{d:02d}" for d in range(1, 29)] + [
                     f"2026-03-{d:02d}" for d in range(1, 20)
                 ]
                 for idx_f, f in enumerate(self.funds):
-                    nav_rows = [(d, 1.0 + 0.001 * i + 0.01 * idx_f) for i, d in enumerate(dates)]
-                    ind_rows = [(d, 25.0 if f["asset_class"] == "equity" else None, 40.0, 0.0) for d in dates]
+                    # Mild downward drift so Bias60 <= 0 triggers deep-value equity buys with purchase fees
+                    nav_rows = [(d, 1.5 - 0.001 * i + 0.01 * idx_f) for i, d in enumerate(dates)]
+                    ind_rows = [(d, 20.0 if f["asset_class"] == "equity" else None, 40.0, 0.0) for d in dates]
                     store.upsert_nav_rows(f["thscode"], nav_rows)
                     store.upsert_indicator_rows(f["thscode"], ind_rows)
-
-                # Record 3 consecutive 200-RMB buys for 110026 ending on dates[-2]
-                for d_buy in dates[-4:-1]:
-                    store.record_order(d_buy, "110026", "易方达创业板", "BUY", 200.0, "基金公司确认成功", f"O-{d_buy}")
-                navs = {f["thscode"]: store.load_nav_series(f["thscode"]) for f in self.funds}
-                ctx = store.recent_equity_buy_context(navs, dates, as_of_date=dates[-1], unit_amount=100.0)
-                self.assertEqual(ctx["110026.OF"]["high_mult_streak"], 3)
-                self.assertEqual(ctx["110026.OF"]["days_since_last_buy"], 1)
 
                 bt = run_or_load_backtest(store, self.pool, self.cfg, force=True)
                 self.assertIn("total_buy_fees", bt["summary"])
